@@ -695,11 +695,17 @@
       : `已歸檔・${m.folderName || '本機展示'}`;
 
     const driveBtn = $('btn-open-drive');
+    const inlineDriveBtn = $('btn-drive-folder-inline');
     if (!isDraft && m.folderUrl) {
       driveBtn.href = m.folderUrl;
       driveBtn.classList.remove('hidden');
+      if (inlineDriveBtn) {
+        inlineDriveBtn.href = m.folderUrl;
+        inlineDriveBtn.classList.remove('hidden');
+      }
     } else {
       driveBtn.classList.add('hidden');
+      if (inlineDriveBtn) inlineDriveBtn.classList.add('hidden');
     }
 
     // Populate Form Fields (相容新舊欄位名)
@@ -809,6 +815,13 @@
     }
   }
 
+  function getDrivePhotoUrl(p) {
+    if (!p) return '';
+    if (p.fileUrl) return p.fileUrl;
+    if (p.fileId) return `https://drive.google.com/file/d/${p.fileId}/view`;
+    return '';
+  }
+
   function renderPhotoStrip(m, isDraft) {
     const photos = Array.isArray(m.photos) ? m.photos : [];
     $('photo-count-badge').textContent = `${photos.length} 張`;
@@ -821,20 +834,48 @@
       return;
     }
 
+    const roleOptions = ['看板', '門牌', '外觀', '信箱', '公告', '截圖'];
+
     strip.innerHTML = photos.map((p, idx) => {
-      const src = p.base64 || p.thumbUrl || p.dataUrl || '';
+      const src = p.thumbUrl || p.dataUrl || p.base64 || '';
+      const driveUrl = getDrivePhotoUrl(p);
       const clarityClass = p.clarity === 'blurry' ? 'dot-blurry' : (p.clarity === 'warn' ? 'dot-warn' : 'dot-clear');
-      const imgTag = src
-        ? `<img src="${src}" alt="${escapeHtml(p.role || '照片')}" />`
-        : `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:#d6e5dc;font-size:0.78rem;font-weight:700;padding:6px;text-align:center;">${escapeHtml(p.fileName || p.role || '已歸檔照片')}</div>`;
-      return `
-        <button type="button" class="photo-tile" data-photo-idx="${idx}" aria-label="檢視第 ${idx + 1} 張照片">
-          ${imgTag}
-          <span class="photo-role-tag">${escapeHtml(p.role || '其他')}</span>
-          <span class="photo-clarity-dot ${clarityClass}" title="清晰度：${escapeHtml(p.clarity || 'clear')}"></span>
-          ${p.sizeKB ? `<span class="photo-size-tag">${p.sizeKB}KB</span>` : ''}
-        </button>
-      `;
+      const role = p.role || '看板';
+      const innerImg = src
+        ? `<img src="${src}" alt="${escapeHtml(role)}" loading="lazy" />`
+        : `<div class="photo-thumb-placeholder">${escapeHtml(p.fileName || role || '已歸檔照片')}</div>`;
+
+      const thumbHtml = driveUrl
+        ? `<a class="photo-thumb-box" href="${escapeHtml(driveUrl)}" target="_blank" rel="noopener noreferrer" aria-label="在 Google 硬碟開啟第 ${idx + 1} 張照片">
+            ${innerImg}
+            <span class="photo-role-tag">${escapeHtml(role)}</span>
+            <span class="photo-clarity-dot ${clarityClass}" title="清晰度：${escapeHtml(p.clarity || 'clear')}"></span>
+            ${p.sizeKB ? `<span class="photo-size-tag">${p.sizeKB}KB</span>` : ''}
+          </a>`
+        : `<div class="photo-thumb-box">
+            ${innerImg}
+            <span class="photo-role-tag">${escapeHtml(role)}</span>
+            <span class="photo-clarity-dot ${clarityClass}" title="清晰度：${escapeHtml(p.clarity || 'clear')}"></span>
+            ${p.sizeKB ? `<span class="photo-size-tag">${p.sizeKB}KB</span>` : ''}
+          </div>`;
+
+      const selectHtml = roleOptions
+        .map((opt) => `<option value="${opt}"${opt === role ? ' selected' : ''}>${opt}</option>`)
+        .join('');
+
+      const barHtml = isDraft
+        ? `<div class="photo-card-bar">
+            <select class="photo-role-select" data-photo-role-idx="${idx}" aria-label="第 ${idx + 1} 張角色標籤">${selectHtml}</select>
+            <button type="button" class="photo-del-btn" data-photo-del-idx="${idx}">刪除</button>
+          </div>`
+        : `<div class="photo-card-bar">
+            <span class="photo-local-hint">${escapeHtml(p.fileName || role)}</span>
+            ${driveUrl
+              ? `<a class="photo-drive-link" href="${escapeHtml(driveUrl)}" target="_blank" rel="noopener noreferrer">硬碟大圖 ↗</a>`
+              : `<span class="photo-local-hint">僅本機預覽</span>`}
+          </div>`;
+
+      return `<div class="photo-card">${thumbHtml}${barHtml}</div>`;
     }).join('');
   }
 
@@ -1123,13 +1164,13 @@
                 nextCheck: targetMission.nextCheck || '',
                 photoRoles: targetMission.photos.map((p) => p.role)
               }
-            }, 45000);
+            }, 65000);
             mergeAiResult(targetMission, photoObj, aiResp.result);
             showToast(`已辨識【${photoObj.role}】(${compressed.sizeKB}KB)`, 'ok');
           } catch (aiErr) {
             photoObj.clarity = 'warn';
-            photoObj.clarityNote = 'AI 暫時無法連線：' + aiErr.message;
-            showToast('照片已保留，AI 辨識失敗：' + aiErr.message, 'warn');
+            photoObj.clarityNote = aiErr.message;
+            showToast('照片已保留・' + aiErr.message, 'warn');
           }
         } else {
           setBusy(true, '展示模式模擬辨識...', `已壓縮 ${compressed.sizeKB} KB`);
@@ -1202,7 +1243,12 @@
             targetMission.photoCount = targetMission.photos.length;
             showToast(`已補拍並歸檔至原資料夾（${targetMission.photoCount} 張）`, 'ok');
           } catch (upErr) {
-            showToast('補傳硬碟失敗：' + upErr.message, 'err');
+            const msg = String(upErr && upErr.message ? upErr.message : upErr);
+            if (msg.includes('未知的 action')) {
+              showToast('GAS 後端尚未升級：請複製新版 Code.gs 並「建立新版本」部署', 'err');
+            } else {
+              showToast('補傳硬碟失敗：' + msg, 'err');
+            }
           }
         } else {
           targetMission.photoCount = targetMission.photos.length;
@@ -1554,19 +1600,6 @@
     }
   }
 
-  function openLightbox(idx) {
-    const m = state.activeMission;
-    if (!m || !m.photos || !m.photos[idx]) return;
-    const p = m.photos[idx];
-    state.lightboxPhotoIndex = idx;
-    $('lightbox-role-title').textContent = p.role || '照片';
-    $('lightbox-meta').textContent = `${p.fileName || `第 ${idx + 1} 張`}・${p.sizeKB ? p.sizeKB + ' KB' : ''}・清晰度：${p.clarity || 'clear'}`;
-    $('lightbox-img').src = p.base64 || p.dataUrl || p.thumbUrl || '';
-    $('select-photo-role').value = p.role || '看板';
-    $('lightbox-controls').classList.toggle('hidden', !state.isDraftMode);
-    openModal('modal-lightbox');
-  }
-
   function generateRandomToken(length = 24) {
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
     const bytes = new Uint8Array(length);
@@ -1666,11 +1699,27 @@
     $('input-camera').addEventListener('change', (e) => handleFilesSelected(e.target.files));
     $('input-gallery').addEventListener('change', (e) => handleFilesSelected(e.target.files));
 
-    // Photo strip click -> lightbox
-    $('photo-strip').addEventListener('click', (e) => {
-      const tile = e.target.closest('[data-photo-idx]');
-      if (!tile) return;
-      openLightbox(Number(tile.dataset.photoIdx));
+    // Photo strip inline role edit & delete (進行中草稿模式)
+    $('photo-strip').addEventListener('change', async (e) => {
+      const sel = e.target.closest('[data-photo-role-idx]');
+      if (!sel || !state.isDraftMode || !state.draft) return;
+      const idx = Number(sel.dataset.photoRoleIdx);
+      const p = state.draft.photos[idx];
+      if (!p) return;
+      p.role = sel.value;
+      await persistDraft();
+      renderMissionDetail();
+      showToast(`已改為【${p.role}】`, 'ok');
+    });
+    $('photo-strip').addEventListener('click', async (e) => {
+      const delBtn = e.target.closest('[data-photo-del-idx]');
+      if (!delBtn || !state.isDraftMode || !state.draft) return;
+      const idx = Number(delBtn.dataset.photoDelIdx);
+      if (!confirm('要刪除這張照片嗎？')) return;
+      state.draft.photos.splice(idx, 1);
+      await persistDraft();
+      renderMissionDetail();
+      showToast('已刪除照片', 'ok');
     });
 
     // Quick hint buttons
@@ -1765,26 +1814,6 @@
       await saveArchivedMissionUpdates(false);
     });
     $('btn-delete-mission').addEventListener('click', deleteActiveArchivedMission);
-
-    // Lightbox controls
-    $('select-photo-role').addEventListener('change', async (e) => {
-      if (!state.isDraftMode || !state.draft) return;
-      const p = state.draft.photos[state.lightboxPhotoIndex];
-      if (!p) return;
-      p.role = e.target.value;
-      $('lightbox-role-title').textContent = p.role;
-      await persistDraft();
-      renderMissionDetail();
-    });
-    $('btn-delete-photo').addEventListener('click', async () => {
-      if (!state.isDraftMode || !state.draft) return;
-      if (!confirm('要刪除這張照片嗎？')) return;
-      state.draft.photos.splice(state.lightboxPhotoIndex, 1);
-      await persistDraft();
-      closeModal('modal-lightbox');
-      renderMissionDetail();
-      showToast('已刪除照片', 'ok');
-    });
 
     // Settings Modal (☁ 雲端設定 - CRM 簡潔風格)
     document.querySelectorAll('[data-toggle-both-secrets]').forEach((btn) => {
@@ -1909,14 +1938,6 @@
         if (e.target === bd) closeModal(bd.id);
       });
     });
-
-    // 點擊照片檢視頁的深色背景空白處即可關閉
-    const lightboxWrap = document.querySelector('#modal-lightbox .lightbox-img-wrap');
-    if (lightboxWrap) {
-      lightboxWrap.addEventListener('click', (e) => {
-        if (e.target === lightboxWrap) closeModal('modal-lightbox');
-      });
-    }
 
     // 支援手機系統返回手勢關閉彈窗
     window.addEventListener('popstate', () => {

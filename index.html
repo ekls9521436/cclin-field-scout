@@ -31,7 +31,7 @@
           <img src="./icons/icon-192.png" alt="外勤隨手拍" class="brand-logo" />
           <div class="brand-text">
             <h1>外勤隨手拍</h1>
-            <span class="brand-sub">C.C.LIN Field Scout <small>v1.0.0</small></span>
+            <span class="brand-sub">C.C.LIN Field Scout <small>v1.0.7</small></span>
           </div>
         </div>
         <div class="topbar-actions">
@@ -182,7 +182,10 @@
         <section class="card section-card">
           <div class="section-head">
             <h3>照片清單 <span id="photo-count-badge" class="count-tag">0 張</span></h3>
-            <span id="photo-total-size" class="muted-meta"></span>
+            <div class="section-head-right">
+              <span id="photo-total-size" class="muted-meta"></span>
+              <a id="btn-drive-folder-inline" href="#" target="_blank" rel="noopener noreferrer" class="mini-action-btn hidden">開雲端資料夾 ↗</a>
+            </div>
           </div>
 
           <div id="photo-strip" class="photo-strip"></div>
@@ -385,36 +388,6 @@
       </div>
     </div>
 
-    <!-- Photo Lightbox Modal -->
-    <div id="modal-lightbox" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="照片放大檢視">
-      <div class="lightbox-sheet">
-        <div class="lightbox-head">
-          <div>
-            <strong id="lightbox-role-title">看板</strong>
-            <span id="lightbox-meta" class="lightbox-meta"></span>
-          </div>
-          <button type="button" class="icon-btn icon-btn-light" data-close-modal="modal-lightbox" aria-label="關閉">✕</button>
-        </div>
-        <div class="lightbox-img-wrap">
-          <img id="lightbox-img" src="" alt="任務照片預覽" />
-        </div>
-        <div id="lightbox-controls" class="lightbox-foot">
-          <div class="role-edit-row">
-            <label for="select-photo-role">角色標籤：</label>
-            <select id="select-photo-role">
-              <option value="看板">看板</option>
-              <option value="門牌">門牌</option>
-              <option value="外觀">外觀</option>
-              <option value="信箱">信箱</option>
-              <option value="公告">公告</option>
-              <option value="截圖">截圖</option>
-            </select>
-          </div>
-          <button id="btn-delete-photo" type="button" class="btn btn-sm btn-danger">刪除此張</button>
-        </div>
-      </div>
-    </div>
-
     <!-- Settings Modal (對齊 C.C.LIN CRM 簡潔風格) -->
     <div id="modal-settings" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
       <div class="modal-sheet modal-sheet-tall">
@@ -458,23 +431,23 @@
             <details id="gas-guide-details" class="guide-details crm-guide-details">
               <summary class="guide-summary crm-guide-summary">
                 <span class="crm-tri" aria-hidden="true">▸</span>
-                <span>GAS設定與v1.0.0教學</span>
+                <span>GAS設定與v1.0.7教學</span>
               </summary>
               <div class="guide-body crm-guide-body">
                 <div class="crm-yellow-note">
-                  <strong>v1.0.0 說明</strong>：<code>GEMINI_API_KEY</code> 請填在 GAS「指令碼屬性」，不會寫入腳本。已部署過者貼上新版並選「建立新版本」即可，網址不變。
+                  <strong>v1.0.7 說明</strong>：<code>GEMINI_API_KEY</code> 請填在 GAS「指令碼屬性」，不會寫入腳本。已部署過者貼上新版並選「建立新版本」即可，網址不變。
                 </div>
                 <div class="guide-steps crm-guide-steps">
                   <ol>
                     <li>打開 <a href="https://script.google.com/" target="_blank" rel="noopener noreferrer">script.google.com</a> → 點「新專案」（獨立專案，勿覆蓋 CRM）。</li>
                     <li>左側齒輪「專案設定 → 指令碼屬性」新增 <code>GEMINI_API_KEY</code>。</li>
-                    <li>清空 <code>Code.gs</code>，按下方「<strong>📋 一鍵複製 GAS 腳本 v1.0.0</strong>」貼上並按 Ctrl+S 存檔（已自動帶入密鑰）。</li>
+                    <li>清空 <code>Code.gs</code>，按下方「<strong>📋 一鍵複製 GAS 腳本 v1.0.7</strong>」貼上並按 Ctrl+S 存檔（已自動帶入密鑰）。</li>
                     <li>右上「<strong>部署 → 管理部署作業 → 點鉛筆編輯 → 版本選「建立新版本」→ 部署</strong>」（初次選「新增部署作業 → 網頁應用程式 → 執行身分：我／所有人」）。</li>
                     <li>回到上方按「<strong>儲存執行</strong>」，顯示已連線即可使用！</li>
                   </ol>
                 </div>
                 <button id="btn-copy-gas" type="button" class="btn btn-primary crm-copy-pill">
-                  📋 一鍵複製 GAS 腳本 v1.0.0（自動帶入密鑰）
+                  📋 一鍵複製 GAS 腳本 v1.0.7（自動帶入密鑰）
                 </button>
                 <pre id="gas-code-preview" class="code-preview crm-code-preview"></pre>
               </div>
@@ -482,7 +455,7 @@
           </div>
 
           <div class="crm-footer-meta">
-            <span class="muted-meta">v1.0.0</span>
+            <span class="muted-meta">v1.0.7</span>
             <button id="btn-reset-demo" type="button" class="text-btn danger-text">重設展示資料</button>
           </div>
         </div>

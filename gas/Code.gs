@@ -1,5 +1,5 @@
 // =========================================================================
-// C.C.LIN 外勤隨手拍 (cclin-field-scout) v1.0.0 — Google Apps Script 後端 API (Code.gs)
+// C.C.LIN 外勤隨手拍 (cclin-field-scout) v1.0.7 — Google Apps Script 後端 API (Code.gs)
 // 定位：水瓢（拍照 → 壓縮 → gemini-3.5-flash-lite 純 AI 辨識＋三燈號防呆 → 舀進 Google 雲端硬碟）
 // 歸檔階層：C.C.LIN_外勤隨手拍 / 外勤資料 / {YYYY} / {MM} / {DD} / {YYYYMMDD}{流水編號}：{主題} /
 // 總索引檔：C.C.LIN_外勤隨手拍 / _missions_index.json（維持在根目錄，供 C.C.LIN CRM 直接讀取）
@@ -55,7 +55,7 @@ function doGet() {
   return jsonOut_({
     ok: true,
     service: 'C.C.LIN Field Scout API',
-    version: '1.0.0',
+    version: '1.0.7',
     geminiModel: cfg.geminiModel,
     geminiConfigured: Boolean(cfg.geminiApiKey)
   });
@@ -96,6 +96,7 @@ function doPost(e) {
         return jsonOut_(handleArchiveMission_(body, cfg));
       case 'updateMission':
         return jsonOut_(handleUpdateMission_(body, cfg));
+      case 'addPhotoToMission':
       case 'addPhotosToMission':
         return jsonOut_(handleAddPhotosToMission_(body, cfg));
       case 'deleteMission':
@@ -335,7 +336,7 @@ function handlePing_(cfg) {
   return {
     ok: true,
     service: 'C.C.LIN Field Scout API',
-    version: '1.0.0',
+    version: '1.0.7',
     rootFolderName: root.getName(),
     folderId: root.getId(),
     rootFolderUrl: root.getUrl(),
@@ -469,18 +470,61 @@ function handleAnalyzePhoto_(body, cfg) {
     ':generateContent?key=' +
     encodeURIComponent(cfg.geminiApiKey);
 
-  var resp = UrlFetchApp.fetch(url, {
-    method: 'post',
-    contentType: 'application/json',
-    payload: JSON.stringify(payload),
-    muteHttpExceptions: true
-  });
+  // 遇到暫時性壅塞（503 / 429 / 500 / 502 / 504）自動重試最多 2 次
+  var retryDelays = [1200, 2400];
+  var resp = null;
+  var code = 0;
+  var respText = '';
+  var lastErr = '';
 
-  var code = resp.getResponseCode();
-  var respText = resp.getContentText();
-  if (code < 200 || code >= 300) {
+  for (var attempt = 0; attempt <= retryDelays.length; attempt++) {
+    try {
+      resp = UrlFetchApp.fetch(url, {
+        method: 'post',
+        contentType: 'application/json',
+        payload: JSON.stringify(payload),
+        muteHttpExceptions: true
+      });
+      code = resp.getResponseCode();
+      respText = resp.getContentText();
+      if (code >= 200 && code < 300) {
+        lastErr = '';
+        break;
+      }
+      var isTransient = (code === 429 || code === 500 || code === 502 || code === 503 || code === 504);
+      if (isTransient && attempt < retryDelays.length) {
+        Utilities.sleep(retryDelays[attempt]);
+        continue;
+      }
+      break;
+    } catch (fetchErr) {
+      lastErr = String(fetchErr && fetchErr.message ? fetchErr.message : fetchErr);
+      if (attempt < retryDelays.length) {
+        Utilities.sleep(retryDelays[attempt]);
+        continue;
+      }
+    }
+  }
+
+  if (lastErr) {
     return {
       ok: false,
+      retryable: true,
+      error: 'Gemini 連線暫時不穩，已保留照片，可稍後再試或手動填寫。(' + lastErr.substring(0, 120) + ')'
+    };
+  }
+  if (code < 200 || code >= 300) {
+    if (code === 503 || code === 429) {
+      return {
+        ok: false,
+        retryable: true,
+        statusCode: code,
+        error: 'Gemini 服務暫時忙碌 (' + code + ')，已保留照片，可稍後再試或手動填寫。'
+      };
+    }
+    return {
+      ok: false,
+      statusCode: code,
       error: 'Gemini API 錯誤 (' + code + ')：' + respText.substring(0, 300)
     };
   }
