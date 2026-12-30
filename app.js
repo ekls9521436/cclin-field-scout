@@ -13,6 +13,7 @@
   const JPEG_QUALITY = 0.74;
 
   const STATUS_LABELS = {
+    '待處理': '待處理',
     pending_photo: '待補拍',
     verifying: '待查證',
     ready_to_pitch: '可開發',
@@ -356,21 +357,29 @@
 
     const hasPhone = Boolean((mission.phone || '').trim());
     const hasBrandOrText = Boolean((mission.brand || '').trim() || (mission.rawText || '').trim());
+    const hasSceneInsight = Boolean(
+      (Array.isArray(mission.sceneSignals) && mission.sceneSignals.length > 0) ||
+      (mission.agentAngle || '').trim()
+    );
 
-    // 1. 清晰資訊（電話／品牌／原文）
+    // 1. 清晰資訊（電話／品牌／原文 或 清晰情境畫面）
     let clarityState = 'red';
     let clarityOk = false;
     let claritySub = '尚無電話／品牌';
-    if (photos.length === 0 && !hasPhone && !hasBrandOrText) {
+    if (photos.length === 0 && !hasPhone && !hasBrandOrText && !hasSceneInsight) {
       clarityState = 'red';
-      claritySub = '請先拍攝看板';
-    } else if (hasBlurryMain || (latestClarity === 'blurry' && !hasPhone)) {
+      claritySub = '請先拍照記錄';
+    } else if (hasBlurryMain || (latestClarity === 'blurry' && !hasPhone && !hasSceneInsight)) {
       clarityState = 'red';
       claritySub = '畫面模糊・請重拍';
     } else if (hasPhone && hasBrandOrText) {
       clarityState = 'green';
       clarityOk = true;
       claritySub = '電話與資訊齊全';
+    } else if (hasSceneInsight && !hasPhone) {
+      clarityState = 'green';
+      clarityOk = true;
+      claritySub = '情境畫面清楚';
     } else if (hasPhone || hasBrandOrText) {
       clarityState = 'warn';
       clarityOk = hasPhone;
@@ -512,12 +521,16 @@
       }
     };
 
-    fillIfBetter('sourceType', ai.sourceType, !mission.sourceType || mission.sourceType === '其他');
+    const incomingType = ai.type || ai.sourceType;
+    const incomingAddr = ai.addressOrIntersection || ai.locationClue;
+    const incomingRoad = ai.road || ai.roadName;
+
+    fillIfBetter('sourceType', incomingType, !mission.sourceType || mission.sourceType === '其他');
     fillIfBetter('brand', ai.brand);
     fillIfBetter('contact', ai.contact);
     fillIfBetter('phone', ai.phone);
-    fillIfBetter('locationClue', ai.locationClue);
-    fillIfBetter('roadName', ai.roadName);
+    fillIfBetter('locationClue', incomingAddr);
+    fillIfBetter('roadName', incomingRoad);
 
     if (ai.rawText && String(ai.rawText).trim()) {
       const existingRaw = String(mission.rawText || '').trim();
@@ -532,6 +545,19 @@
     if (ai.suggestedTitle && (!mission.title || mission.title === '新外勤任務')) {
       mission.title = ai.suggestedTitle;
     }
+
+    // 合併情境觀察訊號與仲介切入點
+    if (Array.isArray(ai.sceneSignals) && ai.sceneSignals.length > 0) {
+      const existingSignals = Array.isArray(mission.sceneSignals) ? mission.sceneSignals : [];
+      const merged = [];
+      existingSignals.concat(ai.sceneSignals).forEach((s) => {
+        const clean = String(s || '').trim();
+        if (clean && !merged.includes(clean)) merged.push(clean);
+      });
+      mission.sceneSignals = merged.slice(0, 8);
+    }
+    fillIfBetter('agentAngle', ai.agentAngle);
+    fillIfBetter('nextCheck', ai.nextCheck);
 
     const evalRes = evaluateMissionReadiness(mission);
     mission.checks = {
@@ -671,18 +697,29 @@
       driveBtn.classList.add('hidden');
     }
 
-    // Populate Form Fields
+    // Populate Form Fields (相容新舊欄位名)
     $('field-title').value = m.title || '';
     $('field-brand').value = m.brand || '';
     $('field-contact').value = m.contact || '';
     $('field-phone').value = m.phone || '';
     $('field-rawtext').value = m.rawText || '';
-    $('field-location').value = m.locationClue || '';
-    $('field-road').value = m.roadName || '';
-    $('field-note').value = m.fieldNote || '';
+    $('field-location').value = m.locationClue || m.addressOrIntersection || '';
+    $('field-road').value = m.roadName || m.road || '';
+    $('field-note').value = m.fieldNote || m.note || '';
 
+    // 情境觀察與切入點卡片
+    const signals = Array.isArray(m.sceneSignals) ? m.sceneSignals : [];
+    const hasScene = signals.length > 0 || Boolean((m.agentAngle || '').trim()) || Boolean((m.nextCheck || '').trim());
+    $('scene-insight-card').classList.toggle('hidden', !hasScene);
+    $('scene-signals-list').innerHTML = signals
+      .map((s) => `<span class="signal-chip">${escapeHtml(s)}</span>`)
+      .join('');
+    $('field-agent-angle').value = m.agentAngle || '';
+    $('field-next-check').value = m.nextCheck || '';
+
+    const activeType = m.sourceType || m.type || '';
     document.querySelectorAll('#source-type-chips .choice-chip').forEach((chip) => {
-      chip.classList.toggle('active', chip.dataset.value === (m.sourceType || ''));
+      chip.classList.toggle('active', chip.dataset.value === activeType);
     });
 
     const statusGroup = $('status-edit-group');
@@ -852,6 +889,8 @@
     m.locationClue = $('field-location').value.trim();
     m.roadName = $('field-road').value.trim();
     m.fieldNote = $('field-note').value.trim();
+    m.agentAngle = $('field-agent-angle').value.trim();
+    m.nextCheck = $('field-next-check').value.trim();
     if (!state.isDraftMode) {
       m.status = $('field-status').value;
     }
@@ -1055,6 +1094,9 @@
                 roadName: state.draft.roadName,
                 geocodedAddress: state.draft.geocodedAddress,
                 fieldNote: state.draft.fieldNote,
+                sceneSignals: state.draft.sceneSignals || [],
+                agentAngle: state.draft.agentAngle || '',
+                nextCheck: state.draft.nextCheck || '',
                 photoRoles: state.draft.photos.map((p) => p.role)
               }
             }, 45000);
@@ -1118,11 +1160,11 @@
       contextOk: evalRes.contextOk
     };
     m.missingItems = evalRes.missingItems;
-    m.status = markPending ? 'pending_photo' : (evalRes.allOk ? 'verifying' : 'pending_photo');
+    m.status = markPending ? 'pending_photo' : '待處理';
 
     // 自動補標題
     if (!m.title || m.title === '新外勤任務') {
-      m.title = m.roadName || m.locationClue || (m.brand ? `${m.brand} 物件` : '外勤隨手拍任務');
+      m.title = m.roadName || m.locationClue || (m.brand ? `${m.brand} 物件` : '未命名');
     }
 
     const thumb = (m.photos[0] && m.photos[0].thumbUrl) || '';
@@ -1141,15 +1183,22 @@
     const cleanMissionMeta = {
       id: m.id,
       title: m.title,
-      sourceType: m.sourceType || '其他',
+      type: m.sourceType || '現場觀察',
+      sourceType: m.sourceType || '現場觀察',
       brand: m.brand || '',
       contact: m.contact || '',
       phone: m.phone || '',
       rawText: m.rawText || '',
-      locationClue: m.locationClue || '',
+      road: m.roadName || '',
       roadName: m.roadName || '',
+      addressOrIntersection: m.locationClue || '',
+      locationClue: m.locationClue || '',
       geocodedAddress: m.geocodedAddress || '',
+      note: m.fieldNote || '',
       fieldNote: m.fieldNote || '',
+      sceneSignals: Array.isArray(m.sceneSignals) ? m.sceneSignals : [],
+      agentAngle: m.agentAngle || '',
+      nextCheck: m.nextCheck || '',
       gps: m.gps || null,
       startedAt: m.startedAt,
       endedAt: m.endedAt,
@@ -1275,15 +1324,22 @@
 
     const updates = {
       title: m.title,
-      sourceType: m.sourceType,
+      type: m.sourceType || m.type || '',
+      sourceType: m.sourceType || m.type || '',
       brand: m.brand,
       contact: m.contact,
       phone: m.phone,
       rawText: m.rawText,
-      locationClue: m.locationClue,
-      roadName: m.roadName,
+      road: m.roadName || m.road || '',
+      roadName: m.roadName || m.road || '',
+      addressOrIntersection: m.locationClue || m.addressOrIntersection || '',
+      locationClue: m.locationClue || m.addressOrIntersection || '',
       geocodedAddress: m.geocodedAddress,
-      fieldNote: m.fieldNote,
+      note: m.fieldNote || m.note || '',
+      fieldNote: m.fieldNote || m.note || '',
+      sceneSignals: Array.isArray(m.sceneSignals) ? m.sceneSignals : [],
+      agentAngle: m.agentAngle || '',
+      nextCheck: m.nextCheck || '',
       gps: m.gps,
       status: m.status,
       checks: m.checks,
@@ -1524,7 +1580,8 @@
     // Editable fields autosave
     const fieldIds = [
       'field-title', 'field-brand', 'field-contact', 'field-phone',
-      'field-rawtext', 'field-location', 'field-road', 'field-note', 'field-status'
+      'field-rawtext', 'field-location', 'field-road', 'field-note',
+      'field-agent-angle', 'field-next-check', 'field-status'
     ];
     let saveDebounce = null;
     fieldIds.forEach((fid) => {

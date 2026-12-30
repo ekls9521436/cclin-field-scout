@@ -31,7 +31,7 @@
           <img src="./icons/icon-192.png" alt="外勤隨手拍" class="brand-logo" />
           <div class="brand-text">
             <h1>外勤隨手拍</h1>
-            <span class="brand-sub">C.C.LIN Field Scout <small>v1.0.0-beta</small></span>
+            <span class="brand-sub">C.C.LIN Field Scout <small>v1.0.0</small></span>
           </div>
         </div>
         <div class="topbar-actions">
@@ -98,6 +98,7 @@
           </div>
           <div id="filter-pills" class="pill-scroll" role="tablist" aria-label="任務狀態篩選">
             <button type="button" class="filter-pill active" data-status="all">全部 <span class="pill-count" id="count-all">0</span></button>
+            <button type="button" class="filter-pill" data-status="待處理">待處理</button>
             <button type="button" class="filter-pill" data-status="pending_photo">待補拍</button>
             <button type="button" class="filter-pill" data-status="verifying">待查證</button>
             <button type="button" class="filter-pill" data-status="ready_to_pitch">可開發</button>
@@ -212,9 +213,9 @@
             <div id="source-type-chips" class="chip-grid">
               <button type="button" class="choice-chip" data-value="屋主自售">屋主自售</button>
               <button type="button" class="choice-chip" data-value="同業看板">同業看板</button>
-              <button type="button" class="choice-chip" data-value="店家招租">店家招租</button>
-              <button type="button" class="choice-chip" data-value="公告">公告</button>
-              <button type="button" class="choice-chip" data-value="其他">其他</button>
+              <button type="button" class="choice-chip" data-value="招租">招租</button>
+              <button type="button" class="choice-chip" data-value="整合公告">整合公告</button>
+              <button type="button" class="choice-chip" data-value="現場觀察">現場觀察</button>
             </div>
           </div>
 
@@ -265,12 +266,30 @@
           <div id="status-edit-group" class="field-group hidden">
             <label for="field-status" class="field-label">任務狀態（預留 CRM 串接）</label>
             <select id="field-status">
+              <option value="待處理">待處理（預設）</option>
               <option value="pending_photo">待補拍 (pending_photo)</option>
               <option value="verifying">待查證 (verifying)</option>
               <option value="ready_to_pitch">可開發 (ready_to_pitch)</option>
               <option value="imported_to_crm">已轉CRM (imported_to_crm)</option>
               <option value="ignored">略過 (ignored)</option>
             </select>
+          </div>
+        </section>
+
+        <!-- Scene Signals & Agent Entry Angle Card -->
+        <section id="scene-insight-card" class="card section-card scene-card hidden">
+          <div class="section-head">
+            <h3>🎯 現場情境與切入點</h3>
+            <span class="muted-meta">AI 初步假設・待查證</span>
+          </div>
+          <div id="scene-signals-list" class="signal-chip-row"></div>
+          <div class="field-group">
+            <label for="field-agent-angle" class="field-label">開發切入點建議</label>
+            <textarea id="field-agent-angle" rows="2" placeholder="拍到老屋、搬家、空置、施工圍籬或街廓時，AI 會自動整理值得查證的切入點..."></textarea>
+          </div>
+          <div class="field-group">
+            <label for="field-next-check" class="field-label">回 CRM 建議先查證</label>
+            <input id="field-next-check" type="text" placeholder="例：查屋齡、實價登錄與使用分區..." />
           </div>
         </section>
 

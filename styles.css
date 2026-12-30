@@ -591,6 +591,11 @@ html, body {
   flex-shrink: 0;
 }
 
+.tag-待處理 {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
 .tag-pending_photo {
   background: var(--danger-soft);
   color: var(--danger);
@@ -1603,6 +1608,34 @@ textarea {
   font-size: 0.72rem;
   line-height: 1.4;
   white-space: pre;
+}
+
+.scene-card {
+  background: linear-gradient(180deg, #f3faf5 0%, #ffffff 100%);
+  border-color: #b7d7c4;
+}
+
+.signal-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.signal-chip-row:empty {
+  display: none;
+}
+
+.signal-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: var(--brand-soft);
+  border: 1px solid #9ecfb4;
+  color: var(--brand-dark);
+  font-size: 0.78rem;
+  font-weight: 800;
 }
 
 /* ==================== Busy Overlay & Toast ==================== */
