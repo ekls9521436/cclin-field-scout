@@ -1,45 +1,60 @@
-/**
- * cclin-field-scout (外勤隨手拍) v1.0.0-beta
- * 獨立 Google Apps Script Web App 後端
- *
- * 必要「指令碼屬性（Script Properties）」設定：
- * - GEMINI_API_KEY   : Google AI Studio / Gemini API 金鑰（絕對不可放前端）
- * - SECRET_TOKEN     : 自訂高強度密鑰（與前端設定頁填寫的 Token 一致）
- *
- * 選填「指令碼屬性」：
- * - GEMINI_MODEL     : 預設 gemini-2.5-flash（可改 gemini-2.0-flash 等）
- * - ROOT_FOLDER_NAME : 預設 C.C.LIN_外勤隨手拍
- */
+// =========================================================================
+// C.C.LIN 外勤隨手拍 (cclin-field-scout) v1.0.0-beta — Google Apps Script 後端 API (Code.gs)
+// 1. 指令碼屬性（專案設定 → 指令碼屬性）：新增 GEMINI_API_KEY（金鑰絕不寫死在程式碼！）
+// 2. 初次部署：部署 → 新增部署作業 → 網頁應用程式 → 執行身分：我 ｜ 誰可以存取：所有人
+// 3. 日後升級：覆蓋貼上 → Ctrl+S → 部署 → 管理部署作業 → 編輯 → 版本選「建立新版本」→ 部署（網址不變）
+// =========================================================================
 
-var DEFAULT_ROOT_FOLDER_NAME = 'C.C.LIN_外勤隨手拍';
+var SECRET_TOKEN = '__AUTO_INJECTED_TOKEN__';
+var ROOT_FOLDER_NAME = 'C.C.LIN_外勤隨手拍';
 var INDEX_FILE_NAME = '_missions_index.json';
-var DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+var GEMINI_MODEL = 'gemini-2.5-flash';
 
 function getConfig_() {
   var props = PropertiesService.getScriptProperties();
+  var injectedToken = String(SECRET_TOKEN || '').trim();
+  var propToken = String(props.getProperty('SECRET_TOKEN') || '').trim();
+  // 若前端已自動注入 SECRET_TOKEN 則優先使用；否則退回讀取指令碼屬性
+  var activeToken = (injectedToken && injectedToken !== '__AUTO_INJECTED_TOKEN__')
+    ? injectedToken
+    : propToken;
+
   return {
-    geminiApiKey: props.getProperty('GEMINI_API_KEY') || '',
-    secretToken: props.getProperty('SECRET_TOKEN') || '',
-    geminiModel: props.getProperty('GEMINI_MODEL') || DEFAULT_GEMINI_MODEL,
-    rootFolderName: props.getProperty('ROOT_FOLDER_NAME') || DEFAULT_ROOT_FOLDER_NAME
+    geminiApiKey: String(props.getProperty('GEMINI_API_KEY') || '').trim(),
+    secretToken: activeToken,
+    geminiModel: String(props.getProperty('GEMINI_MODEL') || GEMINI_MODEL).trim(),
+    rootFolderName: String(props.getProperty('ROOT_FOLDER_NAME') || ROOT_FOLDER_NAME).trim()
   };
 }
 
-function jsonResponse_(obj) {
+function jsonOut_(obj) {
   return ContentService
     .createTextOutput(JSON.stringify(obj))
     .setMimeType(ContentService.MimeType.JSON);
 }
 
+function getOrCreateFolder_(parent, name) {
+  var it = parent ? parent.getFoldersByName(name) : DriveApp.getFoldersByName(name);
+  return it.hasNext() ? it.next() : (parent ? parent.createFolder(name) : DriveApp.createFolder(name));
+}
+
+function findFile_(folder, name) {
+  var it = folder.getFilesByName(name);
+  return it.hasNext() ? it.next() : null;
+}
+
+// GET：健康檢查（瀏覽器直接開 exec 網址也能確認服務存活）
 function doGet() {
-  return jsonResponse_({
+  var cfg = getConfig_();
+  return jsonOut_({
     ok: true,
-    service: 'cclin-field-scout-gas',
+    service: 'C.C.LIN Field Scout API',
     version: '1.0.0-beta',
-    message: '請使用 POST 並攜帶 SECRET_TOKEN 呼叫 API。'
+    geminiConfigured: Boolean(cfg.geminiApiKey)
   });
 }
 
+// POST：所有操作統一走 action 分流，寫入類動作皆加 LockService 防併發互蓋索引檔
 function doPost(e) {
   try {
     var raw = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';
@@ -47,44 +62,46 @@ function doPost(e) {
     var cfg = getConfig_();
 
     if (!cfg.secretToken) {
-      return jsonResponse_({
+      return jsonOut_({
         ok: false,
-        error: '伺服器尚未設定 SECRET_TOKEN，請於 GAS 指令碼屬性補齊。'
+        error: '腳本尚未設定 SECRET_TOKEN，請從前端「一鍵複製 GAS 腳本（自動帶入密鑰）」重新貼上。'
       });
     }
 
     if (!body.token || body.token !== cfg.secretToken) {
-      return jsonResponse_({
+      return jsonOut_({
         ok: false,
-        error: '驗證失敗（SECRET_TOKEN 不正確）。'
+        error: '密鑰驗證失敗，請確認網頁端與腳本的密鑰完全一致。'
       });
     }
 
-    var action = String(body.action || '');
+    var action = String(body.action || 'ping');
     switch (action) {
       case 'ping':
-        return jsonResponse_(handlePing_(cfg));
+        return jsonOut_(handlePing_(cfg));
       case 'analyzePhoto':
-        return jsonResponse_(handleAnalyzePhoto_(body, cfg));
+        return jsonOut_(handleAnalyzePhoto_(body, cfg));
       case 'reverseGeocode':
-        return jsonResponse_(handleReverseGeocode_(body));
+        return jsonOut_(handleReverseGeocode_(body));
       case 'listMissions':
-        return jsonResponse_(handleListMissions_(cfg));
+        return jsonOut_(handleListMissions_(cfg));
       case 'archiveMission':
-        return jsonResponse_(handleArchiveMission_(body, cfg));
+        return jsonOut_(handleArchiveMission_(body, cfg));
       case 'updateMission':
-        return jsonResponse_(handleUpdateMission_(body, cfg));
+        return jsonOut_(handleUpdateMission_(body, cfg));
       case 'deleteMission':
-        return jsonResponse_(handleDeleteMission_(body, cfg));
+        return jsonOut_(handleDeleteMission_(body, cfg));
+      case 'markImported':
+        return jsonOut_(handleMarkImported_(body, cfg));
       case 'getMissionPhotos':
-        return jsonResponse_(handleGetMissionPhotos_(body));
+        return jsonOut_(handleGetMissionPhotos_(body));
       default:
-        return jsonResponse_({ ok: false, error: '未知的 action：' + action });
+        return jsonOut_({ ok: false, error: '未知的 action：' + action });
     }
   } catch (err) {
-    return jsonResponse_({
+    return jsonOut_({
       ok: false,
-      error: (err && err.message) ? err.message : String(err)
+      error: String(err && err.message ? err.message : err)
     });
   }
 }
@@ -94,18 +111,12 @@ function doPost(e) {
  * ========================= */
 
 function getOrCreateRootFolder_(folderName) {
-  var folders = DriveApp.getFoldersByName(folderName);
-  if (folders.hasNext()) {
-    return folders.next();
-  }
-  return DriveApp.createFolder(folderName);
+  return getOrCreateFolder_(null, folderName);
 }
 
 function getOrCreateIndexFile_(rootFolder) {
-  var files = rootFolder.getFilesByName(INDEX_FILE_NAME);
-  if (files.hasNext()) {
-    return files.next();
-  }
+  var existing = findFile_(rootFolder, INDEX_FILE_NAME);
+  if (existing) return existing;
   var initial = {
     schemaVersion: '1.0.0-beta',
     updatedAt: new Date().toISOString(),
@@ -157,6 +168,32 @@ function formatDateTimeTW_(isoOrDate) {
   var d = new Date(isoOrDate);
   if (isNaN(d.getTime())) return String(isoOrDate);
   return Utilities.formatDate(d, 'Asia/Taipei', 'yyyy-MM-dd HH:mm:ss');
+}
+
+// 免費 GPS 座標轉中文地址（GAS 內建，免申請 Maps API Key）
+function reverseGeocodeZh_(lat, lng) {
+  if (!isFinite(Number(lat)) || !isFinite(Number(lng))) {
+    return { address: '', roadName: '' };
+  }
+  try {
+    var res = Maps.newGeocoder().setLanguage('zh-TW').reverseGeocode(Number(lat), Number(lng));
+    if (res && res.status === 'OK' && res.results && res.results.length > 0) {
+      var top = res.results[0];
+      var addr = String(top.formatted_address || '').replace(/^台灣/, '').trim();
+      var roadName = '';
+      if (Array.isArray(top.address_components)) {
+        for (var i = 0; i < top.address_components.length; i++) {
+          var comp = top.address_components[i];
+          if (comp.types && comp.types.indexOf('route') !== -1) {
+            roadName = comp.long_name || comp.short_name || '';
+            break;
+          }
+        }
+      }
+      return { address: addr, roadName: roadName };
+    }
+  } catch (e) {}
+  return { address: '', roadName: '' };
 }
 
 function buildSummaryText_(mission) {
@@ -226,10 +263,13 @@ function handlePing_(cfg) {
   var indexObj = readIndex_(root);
   return {
     ok: true,
+    service: 'C.C.LIN Field Scout API',
+    version: '1.0.0-beta',
     rootFolderName: root.getName(),
+    folderId: root.getId(),
     rootFolderUrl: root.getUrl(),
     missionCount: indexObj.data.missions.length,
-    geminiConfigured: !!cfg.geminiApiKey,
+    geminiConfigured: Boolean(cfg.geminiApiKey),
     geminiModel: cfg.geminiModel
   };
 }
@@ -240,50 +280,25 @@ function handleReverseGeocode_(body) {
   if (!isFinite(lat) || !isFinite(lng)) {
     return { ok: false, error: 'GPS 座標格式無效。' };
   }
-  var res = Maps.newGeocoder().setLanguage('zh-TW').reverseGeocode(lat, lng);
-  if (res && res.status === 'OK' && res.results && res.results.length > 0) {
-    var top = res.results[0];
-    var addr = top.formatted_address || '';
-    // 嘗試拆出路名
-    var roadName = '';
-    if (Array.isArray(top.address_components)) {
-      for (var i = 0; i < top.address_components.length; i++) {
-        var comp = top.address_components[i];
-        if (comp.types && comp.types.indexOf('route') !== -1) {
-          roadName = comp.long_name || comp.short_name || '';
-          break;
-        }
-      }
-    }
-    return {
-      ok: true,
-      address: addr,
-      roadName: roadName
-    };
+  var geo = reverseGeocodeZh_(lat, lng);
+  if (geo.address) {
+    return { ok: true, address: geo.address, roadName: geo.roadName };
   }
-  return {
-    ok: false,
-    error: 'Maps.newGeocoder 無法反查該座標：' + (res ? res.status : 'UNKNOWN')
-  };
+  return { ok: false, error: 'Maps.newGeocoder 無法反查該座標。' };
 }
 
 function handleAnalyzePhoto_(body, cfg) {
   if (!cfg.geminiApiKey) {
     return {
       ok: false,
-      error: '後端尚未設定 GEMINI_API_KEY，請於 GAS 指令碼屬性新增。'
+      error: '後端尚未設定 GEMINI_API_KEY，請於 GAS「專案設定 → 指令碼屬性」新增。'
     };
   }
 
   var base64Data = String(body.imageBase64 || '');
-  // 去掉 data:image/jpeg;base64, 前綴
   var commaIdx = base64Data.indexOf(',');
-  if (commaIdx !== -1) {
-    base64Data = base64Data.substring(commaIdx + 1);
-  }
-  if (!base64Data) {
-    return { ok: false, error: '缺少照片資料。' };
-  }
+  if (commaIdx !== -1) base64Data = base64Data.substring(commaIdx + 1);
+  if (!base64Data) return { ok: false, error: '缺少照片資料。' };
 
   var mimeType = String(body.mimeType || 'image/jpeg');
   var existing = body.existing || {};
@@ -319,12 +334,7 @@ function handleAnalyzePhoto_(body, cfg) {
         role: 'user',
         parts: [
           { text: systemPrompt + '\n\n' + userContext + '\n\n請判讀這張新照片並回傳符合 Schema 的 JSON。' },
-          {
-            inline_data: {
-              mime_type: mimeType,
-              data: base64Data
-            }
-          }
+          { inline_data: { mime_type: mimeType, data: base64Data } }
         ]
       }
     ],
@@ -334,19 +344,10 @@ function handleAnalyzePhoto_(body, cfg) {
       responseSchema: {
         type: 'OBJECT',
         properties: {
-          photoRole: {
-            type: 'STRING',
-            enum: ['看板', '門牌', '外觀', '信箱', '公告', '截圖']
-          },
-          clarity: {
-            type: 'STRING',
-            enum: ['clear', 'warn', 'blurry']
-          },
+          photoRole: { type: 'STRING', enum: ['看板', '門牌', '外觀', '信箱', '公告', '截圖'] },
+          clarity: { type: 'STRING', enum: ['clear', 'warn', 'blurry'] },
           clarityNote: { type: 'STRING' },
-          sourceType: {
-            type: 'STRING',
-            enum: ['屋主自售', '同業看板', '店家招租', '公告', '其他']
-          },
+          sourceType: { type: 'STRING', enum: ['屋主自售', '同業看板', '店家招租', '公告', '其他'] },
           brand: { type: 'STRING' },
           contact: { type: 'STRING' },
           phone: { type: 'STRING' },
@@ -356,25 +357,12 @@ function handleAnalyzePhoto_(body, cfg) {
           hasHouseNumber: { type: 'BOOLEAN' },
           hasExterior: { type: 'BOOLEAN' },
           suggestedTitle: { type: 'STRING' },
-          missingHints: {
-            type: 'ARRAY',
-            items: { type: 'STRING' }
-          }
+          missingHints: { type: 'ARRAY', items: { type: 'STRING' } }
         },
         required: [
-          'photoRole',
-          'clarity',
-          'sourceType',
-          'brand',
-          'contact',
-          'phone',
-          'rawText',
-          'locationClue',
-          'roadName',
-          'hasHouseNumber',
-          'hasExterior',
-          'suggestedTitle',
-          'missingHints'
+          'photoRole', 'clarity', 'sourceType', 'brand', 'contact', 'phone',
+          'rawText', 'locationClue', 'roadName', 'hasHouseNumber', 'hasExterior',
+          'suggestedTitle', 'missingHints'
         ]
       }
     }
@@ -406,17 +394,9 @@ function handleAnalyzePhoto_(body, cfg) {
   if (parsed.candidates && parsed.candidates[0] && parsed.candidates[0].content && parsed.candidates[0].content.parts) {
     candidateText = parsed.candidates[0].content.parts[0].text || '';
   }
+  if (!candidateText) return { ok: false, error: 'Gemini 未回傳有效辨識結果。' };
 
-  if (!candidateText) {
-    return { ok: false, error: 'Gemini 未回傳有效辨識結果。' };
-  }
-
-  var result = JSON.parse(candidateText);
-  return {
-    ok: true,
-    model: cfg.geminiModel,
-    result: result
-  };
+  return { ok: true, model: cfg.geminiModel, result: JSON.parse(candidateText) };
 }
 
 function handleListMissions_(cfg) {
@@ -436,9 +416,7 @@ function handleListMissions_(cfg) {
 function handleArchiveMission_(body, cfg) {
   var mission = body.mission || {};
   var photos = Array.isArray(body.photos) ? body.photos : [];
-  if (!mission.id) {
-    return { ok: false, error: '缺少任務 ID。' };
-  }
+  if (!mission.id) return { ok: false, error: '缺少任務 ID。' };
 
   var lock = LockService.getScriptLock();
   lock.waitLock(25000);
@@ -447,20 +425,11 @@ function handleArchiveMission_(body, cfg) {
     var indexObj = readIndex_(root);
     var data = indexObj.data;
 
-    // 防止重複歸檔同一任務（弱網重試時 idempotent）
-    var existingIdx = -1;
+    // 防重複歸檔（弱網重試 idempotent）
     for (var i = 0; i < data.missions.length; i++) {
       if (data.missions[i].id === mission.id) {
-        existingIdx = i;
-        break;
+        return { ok: true, deduplicated: true, mission: data.missions[i] };
       }
-    }
-    if (existingIdx !== -1) {
-      return {
-        ok: true,
-        deduplicated: true,
-        mission: data.missions[existingIdx]
-      };
     }
 
     var seq = data.nextSeq || (data.missions.length + 1);
@@ -488,12 +457,14 @@ function handleArchiveMission_(body, cfg) {
       var decoded = Utilities.base64Decode(b64);
       var blob = Utilities.newBlob(decoded, p.mimeType || 'image/jpeg', fileName);
       var file = subFolder.createFile(blob);
+      var fid = file.getId();
 
       savedPhotos.push({
         index: pIdx + 1,
-        fileId: file.getId(),
+        fileId: fid,
         fileName: fileName,
-        fileUrl: file.getUrl(),
+        fileUrl: 'https://drive.google.com/file/d/' + fid + '/view',
+        thumbnailUrl: 'https://drive.google.com/thumbnail?id=' + fid + '&sz=w800',
         role: p.role || '其他',
         clarity: p.clarity || 'clear',
         clarityNote: p.clarityNote || '',
@@ -533,18 +504,14 @@ function handleArchiveMission_(body, cfg) {
       crmRefId: String(mission.crmRefId || '')
     };
 
-    var summaryText = buildSummaryText_(cleanRecord);
-    var summaryFile = subFolder.createFile('任務摘要.txt', summaryText, MimeType.PLAIN_TEXT);
+    var summaryFile = subFolder.createFile('任務摘要.txt', buildSummaryText_(cleanRecord), MimeType.PLAIN_TEXT);
     cleanRecord.summaryFileId = summaryFile.getId();
     cleanRecord.summaryFileUrl = summaryFile.getUrl();
 
     data.missions.unshift(cleanRecord);
     writeIndex_(indexObj.file, data);
 
-    return {
-      ok: true,
-      mission: cleanRecord
-    };
+    return { ok: true, mission: cleanRecord };
   } finally {
     lock.releaseLock();
   }
@@ -564,14 +531,9 @@ function handleUpdateMission_(body, cfg) {
     var found = null;
 
     for (var i = 0; i < data.missions.length; i++) {
-      if (data.missions[i].id === id) {
-        found = data.missions[i];
-        break;
-      }
+      if (data.missions[i].id === id) { found = data.missions[i]; break; }
     }
-    if (!found) {
-      return { ok: false, error: '找不到任務：' + id };
-    }
+    if (!found) return { ok: false, error: '找不到任務：' + id };
 
     var allowed = [
       'title', 'sourceType', 'brand', 'contact', 'phone', 'rawText',
@@ -585,14 +547,10 @@ function handleUpdateMission_(body, cfg) {
     });
     found.updatedAt = new Date().toISOString();
 
-    // 同步更新資料夾內的 任務摘要.txt
     if (found.summaryFileId) {
       try {
-        var sf = DriveApp.getFileById(found.summaryFileId);
-        sf.setContent(buildSummaryText_(found));
-      } catch (e) {
-        // 摘要檔若已被手動移除則忽略
-      }
+        DriveApp.getFileById(found.summaryFileId).setContent(buildSummaryText_(found));
+      } catch (e) {}
     }
 
     writeIndex_(indexObj.file, data);
@@ -600,6 +558,17 @@ function handleUpdateMission_(body, cfg) {
   } finally {
     lock.releaseLock();
   }
+}
+
+function handleMarkImported_(body, cfg) {
+  return handleUpdateMission_({
+    id: body.id,
+    updates: {
+      status: 'imported_to_crm',
+      crmImportedAt: body.crmImportedAt || new Date().toISOString(),
+      crmRefId: String(body.crmRefId || '')
+    }
+  }, cfg);
 }
 
 function handleDeleteMission_(body, cfg) {
@@ -625,11 +594,8 @@ function handleDeleteMission_(body, cfg) {
 
     if (targetFolderId) {
       try {
-        var folder = DriveApp.getFolderById(targetFolderId);
-        folder.setTrashed(true);
-      } catch (e) {
-        // 若資料夾已被刪除則不中斷索引清理
-      }
+        DriveApp.getFolderById(targetFolderId).setTrashed(true);
+      } catch (e) {}
     }
 
     writeIndex_(indexObj.file, data);
@@ -652,9 +618,7 @@ function handleGetMissionPhotos_(body) {
         fileName: f.getName(),
         dataUrl: 'data:' + blob.getContentType() + ';base64,' + b64
       });
-    } catch (e) {
-      // skip missing file
-    }
+    } catch (e) {}
   });
   return { ok: true, photos: result };
 }

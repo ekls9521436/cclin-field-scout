@@ -1488,6 +1488,123 @@ textarea {
   justify-content: space-between;
 }
 
+.secret-input-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px;
+  align-items: center;
+}
+
+.btn-inline-icon {
+  height: 44px;
+  width: 44px;
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-alt);
+  color: var(--ink-secondary);
+  font-size: 1rem;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-inline-icon:active {
+  background: var(--brand-soft);
+  border-color: var(--brand);
+}
+
+.guide-details {
+  margin-top: 10px;
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-alt);
+  overflow: hidden;
+}
+
+.guide-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 12px;
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: var(--brand-dark);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.guide-summary::-webkit-details-marker {
+  display: none;
+}
+
+.guide-chevron {
+  font-size: 0.76rem;
+  color: var(--ink-muted);
+}
+
+.guide-details[open] .guide-chevron {
+  color: var(--brand);
+}
+
+.guide-body {
+  padding: 0 12px 12px;
+  border-top: 1px solid var(--line);
+  background: #ffffff;
+}
+
+.guide-steps {
+  padding: 10px 0 8px;
+  font-size: 0.8rem;
+  color: var(--ink-secondary);
+  line-height: 1.5;
+}
+
+.guide-steps strong {
+  color: var(--ink);
+}
+
+.guide-steps ol {
+  margin: 5px 0 10px;
+  padding-left: 18px;
+}
+
+.guide-steps li {
+  margin-bottom: 4px;
+}
+
+.guide-steps code {
+  background: var(--brand-soft);
+  color: var(--brand-dark);
+  padding: 1px 4px;
+  border-radius: 4px;
+  font-size: 0.76rem;
+}
+
+.guide-steps a {
+  color: var(--brand);
+  font-weight: 700;
+}
+
+.btn-copy-gas {
+  margin-bottom: 8px;
+}
+
+.code-preview {
+  margin: 0;
+  padding: 10px;
+  max-height: 190px;
+  overflow: auto;
+  border-radius: 8px;
+  background: #14201a;
+  color: #dcebe2;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.72rem;
+  line-height: 1.4;
+  white-space: pre;
+}
+
 /* ==================== Busy Overlay & Toast ==================== */
 .busy-overlay {
   position: fixed;

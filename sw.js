@@ -1,8 +1,9 @@
-const CACHE_NAME = 'cclin-field-scout-v1.0.0-beta';
+const CACHE_NAME = 'cclin-field-scout-v1.0.1-beta';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
+  './gas-template.js',
   './app.js',
   './manifest.json',
   './icons/icon-192.png',

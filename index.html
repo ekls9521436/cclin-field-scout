@@ -390,32 +390,41 @@
       </div>
     </div>
 
-    <!-- Settings Modal -->
+    <!-- Settings Modal (比照 CRM 雲端設定 UX) -->
     <div id="modal-settings" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
       <div class="modal-sheet modal-sheet-tall">
         <div class="modal-head">
-          <h3 id="settings-title">系統與後端設定</h3>
+          <h3 id="settings-title">☁ 雲端設定（GAS 與硬碟歸檔）</h3>
           <button type="button" class="icon-btn" data-close-modal="modal-settings" aria-label="關閉">✕</button>
         </div>
         <div class="modal-body">
           <div class="notice-card">
-            <strong>安全設計</strong>：Gemini API Key 僅存於 Google Apps Script「指令碼屬性」，前端只保存 Web App URL 與 <code>SECRET_TOKEN</code>（於本機瀏覽器）。
+            <strong>安全設計</strong>：<code>GEMINI_API_KEY</code> 僅存於 Google Apps Script「專案設定 → 指令碼屬性」，<strong>絕不寫死在程式碼或前端</strong>；本機 <code>localStorage</code> 只保存 Web App 網址與專屬密鑰。
           </div>
 
           <div class="field-group">
-            <label for="set-gas-url" class="field-label">GAS Web App URL</label>
-            <input id="set-gas-url" type="url" placeholder="https://script.google.com/macros/s/....../exec" autocomplete="off" />
+            <label for="set-gas-url" class="field-label">Google Apps Script 網頁應用程式網址</label>
+            <div class="secret-input-row">
+              <input id="set-gas-url" type="password" placeholder="https://script.google.com/macros/s/....../exec" autocomplete="off" />
+              <button type="button" class="btn-inline-icon" data-toggle-visibility="set-gas-url" aria-label="顯示或隱藏網址" title="顯示／隱藏">👁</button>
+            </div>
           </div>
 
           <div class="field-group">
-            <label for="set-token" class="field-label">SECRET_TOKEN</label>
-            <input id="set-token" type="password" placeholder="請輸入與 GAS 指令碼屬性相同的 Token" autocomplete="off" />
+            <div class="label-with-action">
+              <label for="set-token" class="field-label">專屬存取密鑰（SECRET_TOKEN）</label>
+              <button id="btn-gen-token" type="button" class="mini-action-btn">🎲 產生隨機密鑰</button>
+            </div>
+            <div class="secret-input-row">
+              <input id="set-token" type="password" placeholder="可按右上角自動產生 24 碼隨機密鑰" autocomplete="off" />
+              <button type="button" class="btn-inline-icon" data-toggle-visibility="set-token" aria-label="顯示或隱藏密鑰" title="顯示／隱藏">👁</button>
+            </div>
           </div>
 
           <div class="toggle-row">
             <div>
               <strong>展示模式（Demo Mode）</strong>
-              <p class="helper-note">未填寫 GAS URL 時自動啟用，可先在本機體驗拍照壓縮、AI 模擬辨識與 3 燈號提醒。</p>
+              <p class="helper-note">未填寫 GAS 網址時自動啟用，可先在本機體驗拍照壓縮、模擬辨識與 3 燈號提醒。</p>
             </div>
             <label class="switch">
               <input id="set-demo-mode" type="checkbox" />
@@ -423,10 +432,37 @@
             </label>
           </div>
 
-          <div class="settings-test-row">
-            <button id="btn-test-gas" type="button" class="btn btn-outline btn-block">測試連線與硬碟資料夾</button>
-            <p id="settings-test-result" class="test-result hidden"></p>
-          </div>
+          <p id="settings-test-result" class="test-result hidden"></p>
+
+          <!-- Collapsible Deployment Guide & One-Click Copy Code.gs -->
+          <details id="gas-guide-details" class="guide-details">
+            <summary class="guide-summary">
+              <span>📘 GAS 部署教學 &amp; 一鍵複製 Code.gs</span>
+              <span class="guide-chevron">展開 ▾</span>
+            </summary>
+            <div class="guide-body">
+              <div class="guide-steps">
+                <strong>初次部署（獨立新專案）</strong>
+                <ol>
+                  <li>打開 <a href="https://script.google.com/" target="_blank" rel="noopener noreferrer">script.google.com</a> → 左上角 <strong>「新專案」</strong>（命名為 <code>C.C.LIN_外勤隨手拍_API</code>，<em>切記不要覆蓋既有 CRM 的 GAS！</em>）。</li>
+                  <li>左側齒輪 <strong>「專案設定」→「指令碼屬性」→「新增指令碼屬性」</strong>：<br />名稱填 <code>GEMINI_API_KEY</code>，值填你的 Google AI Studio API Key → 儲存。</li>
+                  <li>切回 <strong><code>&lt;&gt; 編輯器</code></strong>，清空 <code>Code.gs</code>，點下方按鈕複製腳本貼上並按 <code>Ctrl+S</code> 存檔。</li>
+                  <li>右上角 <strong>「部署 → 新增部署作業」</strong> → 類型選 <strong>網頁應用程式</strong>、執行身分：<strong>我</strong>、誰可以存取：<strong>所有人</strong> → 部署並完成授權。</li>
+                  <li>複製產生的 <code>/exec</code> 網址貼回上方欄位，按 <strong>「儲存並測試連線」</strong>。</li>
+                </ol>
+                <strong>日後腳本升級（網址不變！）</strong>
+                <ol>
+                  <li>覆蓋貼上新版 <code>Code.gs</code> → <code>Ctrl+S</code> 存檔。</li>
+                  <li><strong>「部署 → 管理部署作業 → 鉛筆編輯 → 版本選『建立新版本』→ 部署」</strong>（切勿按「新增部署作業」，否則網址會變）。</li>
+                </ol>
+              </div>
+
+              <button id="btn-copy-gas" type="button" class="btn btn-primary btn-block btn-copy-gas">
+                📋 一鍵複製 GAS 腳本（自動帶入密鑰）
+              </button>
+              <pre id="gas-code-preview" class="code-preview"></pre>
+            </div>
+          </details>
 
           <hr class="divider" />
           <div class="settings-danger-zone">
@@ -436,7 +472,7 @@
         </div>
         <div class="modal-foot">
           <button type="button" class="btn btn-outline" data-close-modal="modal-settings">關閉</button>
-          <button id="btn-save-settings" type="button" class="btn btn-primary">儲存設定</button>
+          <button id="btn-save-test-settings" type="button" class="btn btn-primary">儲存並測試連線</button>
         </div>
       </div>
     </div>
@@ -454,6 +490,7 @@
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
   </div>
 
+  <script src="./gas-template.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

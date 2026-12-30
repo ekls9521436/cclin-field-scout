@@ -1401,11 +1401,34 @@
     openModal('modal-lightbox');
   }
 
+  function generateRandomToken(length = 24) {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+    const bytes = new Uint8Array(length);
+    crypto.getRandomValues(bytes);
+    let out = '';
+    for (let i = 0; i < length; i++) {
+      out += chars[bytes[i] % chars.length];
+    }
+    return out;
+  }
+
+  function updateGasCodePreview() {
+    const pre = $('gas-code-preview');
+    if (!pre) return;
+    const tok = $('set-token').value.trim() || '__AUTO_INJECTED_TOKEN__';
+    if (typeof window.buildGasScript === 'function') {
+      pre.textContent = window.buildGasScript(tok);
+    } else {
+      pre.textContent = '// 無法載入 GAS 腳本範本（gas-template.js）';
+    }
+  }
+
   function openSettingsModal() {
     $('set-gas-url').value = state.settings.gasUrl;
     $('set-token').value = state.settings.token;
     $('set-demo-mode').checked = state.settings.demoMode;
     $('settings-test-result').classList.add('hidden');
+    updateGasCodePreview();
     openModal('modal-settings');
   }
 
@@ -1587,44 +1610,104 @@
       showToast('已刪除照片', 'ok');
     });
 
-    // Settings Modal
-    $('btn-save-settings').addEventListener('click', async () => {
-      state.settings.gasUrl = $('set-gas-url').value.trim();
-      state.settings.token = $('set-token').value.trim();
-      state.settings.demoMode = $('set-demo-mode').checked || !state.settings.gasUrl;
-      saveSettings();
-      closeModal('modal-settings');
-      showToast('設定已儲存', 'ok');
-      await loadMissions(true);
+    // Settings Modal (☁ 雲端設定 UX)
+    document.querySelectorAll('[data-toggle-visibility]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = $(btn.dataset.toggleVisibility);
+        if (!target) return;
+        const isPwd = target.type === 'password';
+        target.type = isPwd ? 'text' : 'password';
+        btn.textContent = isPwd ? '🙈' : '👁';
+      });
     });
 
-    $('btn-test-gas').addEventListener('click', async () => {
+    $('btn-gen-token').addEventListener('click', () => {
+      const tok = generateRandomToken(24);
+      const input = $('set-token');
+      input.value = tok;
+      input.type = 'text';
+      updateGasCodePreview();
+      showToast('已產生 24 碼隨機密鑰（已自動代入腳本預覽）', 'ok');
+    });
+
+    $('set-token').addEventListener('input', updateGasCodePreview);
+
+    $('gas-guide-details').addEventListener('toggle', (e) => {
+      const chev = e.target.querySelector('.guide-chevron');
+      if (chev) chev.textContent = e.target.open ? '收合 ▴' : '展開 ▾';
+      if (e.target.open) updateGasCodePreview();
+    });
+
+    $('btn-copy-gas').addEventListener('click', async () => {
+      let tok = $('set-token').value.trim();
+      if (!tok) {
+        tok = generateRandomToken(24);
+        $('set-token').value = tok;
+        $('set-token').type = 'text';
+        updateGasCodePreview();
+      }
+      const script = typeof window.buildGasScript === 'function'
+        ? window.buildGasScript(tok)
+        : '';
+      if (!script) {
+        showToast('無法載入 GAS 腳本範本', 'err');
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(script);
+        showToast('✓ 已複製 Code.gs（已自動帶入密鑰）', 'ok');
+      } catch (_) {
+        const ta = document.createElement('textarea');
+        ta.value = script;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        showToast('✓ 已複製 Code.gs（已自動帶入密鑰）', 'ok');
+      }
+    });
+
+    $('btn-save-test-settings').addEventListener('click', async () => {
       const url = $('set-gas-url').value.trim();
       const tok = $('set-token').value.trim();
+      const demo = $('set-demo-mode').checked;
       const out = $('settings-test-result');
       out.classList.remove('hidden', 'ok', 'err');
 
-      if (!url) {
-        out.classList.add('err');
-        out.textContent = '請先貼上 GAS Web App URL。';
+      state.settings.gasUrl = url;
+      state.settings.token = tok;
+      state.settings.demoMode = demo || !url;
+      saveSettings();
+
+      // 若使用展示模式或尚未填網址，直接儲存即可
+      if (state.settings.demoMode) {
+        out.classList.add('ok');
+        out.textContent = url
+          ? '已儲存設定（目前維持展示模式，關閉即可連線正式 GAS）。'
+          : '已儲存本機設定（未填網址，維持展示模式）。';
+        showToast('設定已儲存', 'ok');
+        await loadMissions(false);
         return;
       }
 
-      const prevUrl = state.settings.gasUrl;
-      const prevTok = state.settings.token;
-      state.settings.gasUrl = url;
-      state.settings.token = tok;
-      out.textContent = '連線測試中...';
+      if (!url || !tok) {
+        out.classList.add('err');
+        out.textContent = '請先填寫 Google Apps Script 網址與專屬密鑰。';
+        return;
+      }
 
+      out.textContent = '連線測試中...';
       try {
         const res = await callGas('ping', {}, 20000);
         out.classList.add('ok');
-        out.textContent = `連線成功！資料夾：${res.rootFolderName}（共 ${res.missionCount} 筆）｜Gemini：${res.geminiConfigured ? res.geminiModel : '尚未設定金鑰'}`;
+        const geminiText = res.geminiConfigured ? 'Gemini 金鑰已設定' : '⚠️ Gemini 金鑰尚未設定';
+        out.textContent = `✓ 連線正常｜${geminiText}｜Drive 資料夾就緒（${res.missionCount} 筆）`;
+        showToast('連線測試成功！', 'ok');
+        await loadMissions(false);
       } catch (err) {
         out.classList.add('err');
         out.textContent = '連線失敗：' + err.message;
-        state.settings.gasUrl = prevUrl;
-        state.settings.token = prevTok;
+        showToast('連線失敗：' + err.message, 'err');
       }
     });
 
