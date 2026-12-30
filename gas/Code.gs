@@ -96,6 +96,8 @@ function doPost(e) {
         return jsonOut_(handleArchiveMission_(body, cfg));
       case 'updateMission':
         return jsonOut_(handleUpdateMission_(body, cfg));
+      case 'addPhotosToMission':
+        return jsonOut_(handleAddPhotosToMission_(body, cfg));
       case 'deleteMission':
         return jsonOut_(handleDeleteMission_(body, cfg));
       case 'markImported':
@@ -158,9 +160,19 @@ function writeIndex_(file, data) {
   file.setContent(JSON.stringify(data, null, 2));
 }
 
+// 去除意外重複的路名／巷弄片段（例：天祥路86巷86巷 → 天祥路86巷）
+function dedupeRepeatedSegment_(str) {
+  var s = String(str || '').trim();
+  if (!s) return '';
+  return s
+    .replace(/(\d+巷)\1+/g, '$1')
+    .replace(/(\d+弄)\1+/g, '$1')
+    .replace(/([一二三四五六七八九十]+段)\1+/g, '$1');
+}
+
 // 任務主題／檔名清理：把 \ / : * ? " < > | 替換為 _，空值預設「未命名」
 function sanitizeTopic_(str) {
-  var s = String(str || '').trim();
+  var s = dedupeRepeatedSegment_(String(str || '').trim());
   s = s.replace(/[\\/:*?"<>|]+/g, '_');
   s = s.replace(/\s+/g, ' ').trim();
   if (s.length > 24) s = s.substring(0, 24).trim();
@@ -705,6 +717,106 @@ function handleMarkImported_(body, cfg) {
       crmRefId: String(body.crmRefId || '')
     }
   }, cfg);
+}
+
+function handleAddPhotosToMission_(body, cfg) {
+  var id = String(body.id || '');
+  var newPhotos = Array.isArray(body.photos) ? body.photos : [];
+  var updates = body.updates || {};
+  if (!id) return { ok: false, error: '缺少任務 ID。' };
+  if (newPhotos.length === 0) return { ok: false, error: '缺少補拍照片資料。' };
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    var root = getOrCreateRootFolder_(cfg.rootFolderName);
+    var indexObj = readIndex_(root);
+    var data = indexObj.data;
+    var found = null;
+
+    for (var i = 0; i < data.missions.length; i++) {
+      if (data.missions[i].id === id || data.missions[i].missionId === id) {
+        found = data.missions[i];
+        break;
+      }
+    }
+    if (!found) return { ok: false, error: '找不到任務：' + id };
+    if (!found.folderId) return { ok: false, error: '此任務缺少 Google 硬碟資料夾 ID，無法補傳照片。' };
+
+    var subFolder = DriveApp.getFolderById(found.folderId);
+    if (!Array.isArray(found.photos)) found.photos = [];
+    var added = [];
+
+    for (var pIdx = 0; pIdx < newPhotos.length; pIdx++) {
+      var p = newPhotos[pIdx];
+      var b64 = String(p.base64 || '');
+      var comma = b64.indexOf(',');
+      if (comma !== -1) b64 = b64.substring(comma + 1);
+      if (!b64) continue;
+
+      var nextIndex = found.photos.length + 1;
+      var roleClean = sanitizeFileSegment_(p.role || '其他');
+      var numPrefix = ('0' + nextIndex).slice(-2);
+      var fileName = numPrefix + '_' + roleClean + '.jpg';
+      var decoded = Utilities.base64Decode(b64);
+      var blob = Utilities.newBlob(decoded, p.mimeType || 'image/jpeg', fileName);
+      var file = subFolder.createFile(blob);
+      var fid = file.getId();
+
+      var meta = {
+        index: nextIndex,
+        fileId: fid,
+        fileName: fileName,
+        fileUrl: 'https://drive.google.com/file/d/' + fid + '/view',
+        thumbnailUrl: 'https://drive.google.com/thumbnail?id=' + fid + '&sz=w800',
+        role: p.role || '其他',
+        clarity: p.clarity || 'clear',
+        clarityNote: p.clarityNote || '',
+        sizeKB: p.sizeKB || Math.round(decoded.length / 1024),
+        capturedAt: p.capturedAt || new Date().toISOString()
+      };
+      found.photos.push(meta);
+      added.push(meta);
+    }
+
+    found.photoCount = found.photos.length;
+
+    // 同步合併更新的欄位與三燈號／狀態
+    var allowed = [
+      'title', 'type', 'sourceType', 'brand', 'contact', 'phone', 'rawText',
+      'road', 'roadName', 'addressOrIntersection', 'locationClue',
+      'geocodedAddress', 'note', 'fieldNote',
+      'sceneSignals', 'agentAngle', 'nextCheck',
+      'gps', 'status', 'checks', 'missingItems'
+    ];
+    allowed.forEach(function (key) {
+      if (Object.prototype.hasOwnProperty.call(updates, key)) {
+        found[key] = updates[key];
+      }
+    });
+
+    if (updates.type !== undefined) found.sourceType = updates.type;
+    else if (updates.sourceType !== undefined) found.type = updates.sourceType;
+    if (updates.road !== undefined) found.roadName = updates.road;
+    else if (updates.roadName !== undefined) found.road = updates.roadName;
+    if (updates.addressOrIntersection !== undefined) found.locationClue = updates.addressOrIntersection;
+    else if (updates.locationClue !== undefined) found.addressOrIntersection = updates.locationClue;
+    if (updates.note !== undefined) found.fieldNote = updates.note;
+    else if (updates.fieldNote !== undefined) found.note = updates.fieldNote;
+
+    found.updatedAt = new Date().toISOString();
+
+    if (found.summaryFileId) {
+      try {
+        DriveApp.getFileById(found.summaryFileId).setContent(buildSummaryText_(found));
+      } catch (e) {}
+    }
+
+    writeIndex_(indexObj.file, data);
+    return { ok: true, added: added, mission: found };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function handleDeleteMission_(body, cfg) {

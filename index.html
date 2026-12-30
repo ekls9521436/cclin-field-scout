@@ -161,11 +161,17 @@
             </div>
           </div>
 
-          <!-- Dynamic Missing Hints Banner -->
+          <!-- Dynamic Missing Hints Banner (上下兩區：問題 vs 處置動作) -->
           <div id="hints-box" class="hints-box hidden">
-            <div class="hints-title">⚠️ 缺漏與補拍提醒</div>
-            <ul id="hints-list" class="hints-list"></ul>
-            <div id="hints-quick-actions" class="hints-actions"></div>
+            <div class="hints-section">
+              <div class="hints-title">照片／資料問題</div>
+              <ul id="hints-list" class="hints-list"></ul>
+            </div>
+            <div class="hints-divider"></div>
+            <div class="hints-section">
+              <div class="hints-subtitle">處置動作</div>
+              <div id="hints-quick-actions" class="hints-actions"></div>
+            </div>
           </div>
           <div id="all-clear-box" class="all-clear-box hidden">
             ✓ 3 項防呆檢查已全部就緒，可直接結束任務並整包歸檔！
@@ -198,7 +204,7 @@
               <span>相簿</span>
             </button>
           </div>
-          <p id="capture-tip" class="helper-note">拍照後自動壓縮（最長邊 1024px、JPEG 74% 約 60～150 KB），立即送 Gemini Flash 判讀並合併欄位。</p>
+          <p id="capture-tip" class="helper-note capture-tip-one-line">1024px / JPEG 74% 壓縮，拍完自動辨識並合併欄位</p>
         </section>
 
         <!-- Editable Fields -->

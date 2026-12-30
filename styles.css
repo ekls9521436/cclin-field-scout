@@ -832,23 +832,42 @@ html, body {
   margin-bottom: 2px;
 }
 
+.hints-divider {
+  border-top: 1px dashed var(--warn-border);
+  margin: 8px 0 7px;
+}
+
+.hints-subtitle {
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: var(--ink-secondary);
+  margin-bottom: 6px;
+}
+
 .hints-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: 8px;
+  margin-top: 0;
 }
 
 .hint-quick-btn {
   border: 1.5px solid var(--warn);
   background: #ffffff;
   color: var(--warn);
-  border-radius: 999px;
-  padding: 5px 11px;
+  border-radius: 9px;
+  padding: 6px 11px;
   font-size: 0.78rem;
   font-weight: 800;
   font-family: inherit;
   cursor: pointer;
+}
+
+.capture-tip-one-line {
+  font-size: 0.72rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .all-clear-box {
@@ -1338,12 +1357,13 @@ textarea {
   max-width: 560px;
   height: 100vh;
   height: 100dvh;
-  z-index: 121;
-  background: #0d1410;
+  z-index: 141;
+  background: rgba(10, 16, 13, 0.94);
   color: #fff;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  overscroll-behavior: contain;
 }
 
 .lightbox-head {
@@ -1353,24 +1373,25 @@ textarea {
   transform: translateX(-50%);
   width: 100%;
   max-width: 560px;
-  z-index: 130;
+  z-index: 150;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: calc(12px + var(--safe-top)) 14px 12px;
-  background: rgba(13, 20, 16, 0.92);
+  padding: calc(env(safe-area-inset-top, 0px) + 18px) 16px 12px;
+  background: rgba(13, 20, 16, 0.94);
   backdrop-filter: blur(8px);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
 }
 
 .lightbox-head .icon-btn-light {
-  width: 44px;
-  height: 44px;
-  font-size: 1.25rem;
+  width: 46px;
+  height: 46px;
+  font-size: 1.35rem;
   font-weight: 800;
-  background: rgba(255, 255, 255, 0.22);
-  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.24);
+  border: 1.5px solid rgba(255, 255, 255, 0.36);
+  touch-action: manipulation;
 }
 
 .lightbox-meta {
@@ -1384,7 +1405,7 @@ textarea {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: calc(78px + var(--safe-top)) 12px calc(82px + var(--safe-bottom));
+  padding: calc(92px + env(safe-area-inset-top, 0px)) 12px calc(86px + env(safe-area-inset-bottom, 0px));
   overflow: hidden;
   cursor: zoom-out;
 }

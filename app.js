@@ -420,22 +420,22 @@
 
     if (!clarityOk) {
       if (hasBlurryMain || latestClarity === 'blurry') {
-        missingItems.push('照片反光或模糊，請拉近重拍電話／文字特寫');
+        missingItems.push('畫面模糊，需重拍');
       } else {
-        missingItems.push('尚缺清晰聯絡電話或品牌原文，請拉近補拍特寫');
+        missingItems.push('缺少清晰聯絡電話或品牌原文');
       }
       quickActions.push({ label: '📷 補拍特寫', action: 'capture' });
     }
     if (!locationState || locationState === 'red') {
-      missingItems.push('缺少明確門牌或路口，建議補拍門牌、填路口或抓目前定位');
+      missingItems.push('缺少明確門牌或路口');
       quickActions.push({ label: '＋ 填路口', action: 'intersection' });
       quickActions.push({ label: '📍 抓定位', action: 'gps' });
     } else if (locationState === 'warn') {
-      missingItems.push('目前僅有 GPS 反查地址，建議補拍門牌確認準確棟別');
+      missingItems.push('僅有 GPS 反查地址，缺門牌確認');
       quickActions.push({ label: '📷 補拍門牌', action: 'capture' });
     }
     if (!contextOk) {
-      missingItems.push('缺少現場脈絡，請補拍一張「物件外觀」或填一句現場備註');
+      missingItems.push('缺少現場外觀照或備註');
       quickActions.push({ label: '📷 補拍外觀', action: 'capture' });
       quickActions.push({ label: '✎ 寫備註', action: 'focus-note' });
     }
@@ -756,11 +756,13 @@
     // 3-Light Readiness
     renderLights(m);
 
-    // Capture Controls (allow adding photos while draft; hide when archived for clean read/action view)
-    $('capture-controls').classList.toggle('hidden', !isDraft);
-    $('capture-tip').classList.toggle('hidden', !isDraft);
+    // Capture Controls (進行中與已歸檔任務皆可直接補拍／新增照片)
+    $('capture-controls').classList.remove('hidden');
+    $('capture-tip').classList.remove('hidden');
     const pLen = (m.photos || []).length;
-    $('btn-take-photo-label').textContent = pLen === 0 ? '拍第一張' : '＋ 補拍下一張';
+    $('btn-take-photo-label').textContent = !isDraft
+      ? '＋ 補拍／新增照片'
+      : (pLen === 0 ? '拍第一張' : '＋ 補拍下一張');
 
     // Archived info box
     const archBox = $('archived-meta-box');
@@ -855,16 +857,24 @@
       hintsBox.classList.remove('hidden');
       allClearBox.classList.add('hidden');
       $('hints-list').innerHTML = res.missingItems.map((h) => `<li>${escapeHtml(h)}</li>`).join('');
-      $('hints-quick-actions').innerHTML = state.isDraftMode
-        ? res.quickActions.map((a) => `<button type="button" class="hint-quick-btn" data-hint-action="${a.action}">${escapeHtml(a.label)}</button>`).join('')
-        : '';
+      $('hints-quick-actions').innerHTML = res.quickActions
+        .map((a) => `<button type="button" class="hint-quick-btn" data-hint-action="${a.action}">${escapeHtml(a.label)}</button>`)
+        .join('');
     } else {
       hintsBox.classList.add('hidden');
       allClearBox.classList.remove('hidden');
       const allGreen = res.clarityState === 'green' && res.locationState === 'green' && res.contextState === 'green';
       allClearBox.textContent = allGreen
-        ? '✓ 3 項防呆檢查已全部就緒，可直接結束任務並整包歸檔！'
-        : '✓ 關鍵資訊已就緒，可直接歸檔（亦可順手補齊橘燈細節）。';
+        ? (state.isDraftMode ? '✓ 3 項檢查已就緒，可結束並歸檔' : '✓ 3 項檢查已就緒（目前無缺漏項目）')
+        : '✓ 關鍵資訊已就緒（可順手補齊橘燈細節）';
+
+      // 修正：三燈號已補齊時，不再卡在「待補拍 (pending_photo)」，自動轉為「待處理」
+      if (m.status === 'pending_photo' && res.clarityOk && res.locationOk && res.contextOk) {
+        m.status = '待處理';
+        if (!state.isDraftMode && $('field-status')) {
+          $('field-status').value = '待處理';
+        }
+      }
     }
 
     // Keep mission summary checks in sync
@@ -1061,12 +1071,14 @@
 
   async function handleFilesSelected(fileList) {
     if (!fileList || fileList.length === 0) return;
-    if (!state.draft || !state.isDraftMode) return;
+    const targetMission = state.isDraftMode ? state.draft : state.activeMission;
+    if (!targetMission) return;
+    if (!Array.isArray(targetMission.photos)) targetMission.photos = [];
 
     const files = Array.from(fileList);
     for (const file of files) {
       try {
-        setBusy(true, '壓縮照片中...', '最長邊 1024px・JPEG 74%');
+        setBusy(true, '壓縮照片中...', '1024px / JPEG 74%');
         const compressed = await compressImage(file);
 
         const photoObj = {
@@ -1077,52 +1089,126 @@
           sizeKB: compressed.sizeKB,
           mimeType: compressed.mimeType,
           base64: compressed.base64,
+          dataUrl: compressed.base64,
           thumbUrl: compressed.thumbUrl,
           capturedAt: new Date().toISOString()
         };
 
-        state.draft.photos.push(photoObj);
-        await persistDraft();
+        targetMission.photos.push(photoObj);
+        if (state.isDraftMode) await persistDraft();
 
         // 即時 AI 判讀並合併
         if (isLiveMode()) {
-          setBusy(true, 'AI 判讀中...', `已壓縮 ${compressed.sizeKB} KB，送往 Gemini Flash 辨識並合併欄位`);
+          setBusy(true, 'AI 判讀中...', `已壓縮 ${compressed.sizeKB} KB，送往 Gemini 辨識並合併`);
           try {
             const aiResp = await callGas('analyzePhoto', {
               imageBase64: compressed.base64,
               mimeType: compressed.mimeType,
               existing: {
-                sourceType: state.draft.sourceType,
-                brand: state.draft.brand,
-                contact: state.draft.contact,
-                phone: state.draft.phone,
-                rawText: state.draft.rawText,
-                locationClue: state.draft.locationClue,
-                roadName: state.draft.roadName,
-                geocodedAddress: state.draft.geocodedAddress,
-                fieldNote: state.draft.fieldNote,
-                sceneSignals: state.draft.sceneSignals || [],
-                agentAngle: state.draft.agentAngle || '',
-                nextCheck: state.draft.nextCheck || '',
-                photoRoles: state.draft.photos.map((p) => p.role)
+                type: targetMission.sourceType || targetMission.type || '',
+                sourceType: targetMission.sourceType || targetMission.type || '',
+                brand: targetMission.brand || '',
+                contact: targetMission.contact || '',
+                phone: targetMission.phone || '',
+                rawText: targetMission.rawText || '',
+                addressOrIntersection: targetMission.locationClue || targetMission.addressOrIntersection || '',
+                locationClue: targetMission.locationClue || targetMission.addressOrIntersection || '',
+                road: targetMission.roadName || targetMission.road || '',
+                roadName: targetMission.roadName || targetMission.road || '',
+                geocodedAddress: targetMission.geocodedAddress || '',
+                note: targetMission.fieldNote || targetMission.note || '',
+                fieldNote: targetMission.fieldNote || targetMission.note || '',
+                sceneSignals: targetMission.sceneSignals || [],
+                agentAngle: targetMission.agentAngle || '',
+                nextCheck: targetMission.nextCheck || '',
+                photoRoles: targetMission.photos.map((p) => p.role)
               }
             }, 45000);
-            mergeAiResult(state.draft, photoObj, aiResp.result);
+            mergeAiResult(targetMission, photoObj, aiResp.result);
             showToast(`已辨識【${photoObj.role}】(${compressed.sizeKB}KB)`, 'ok');
           } catch (aiErr) {
             photoObj.clarity = 'warn';
             photoObj.clarityNote = 'AI 暫時無法連線：' + aiErr.message;
-            showToast('照片已暫存，但 AI 辨識失敗：' + aiErr.message, 'warn');
+            showToast('照片已保留，AI 辨識失敗：' + aiErr.message, 'warn');
           }
         } else {
           setBusy(true, '展示模式模擬辨識...', `已壓縮 ${compressed.sizeKB} KB`);
-          await new Promise((r) => setTimeout(r, 650));
-          const mockAi = simulateAiAnalysis(state.draft);
-          mergeAiResult(state.draft, photoObj, mockAi);
+          await new Promise((r) => setTimeout(r, 600));
+          const mockAi = simulateAiAnalysis(targetMission);
+          mergeAiResult(targetMission, photoObj, mockAi);
           showToast(`展示模擬：已識別【${photoObj.role}】(${compressed.sizeKB}KB)`, 'ok');
         }
 
-        await persistDraft();
+        // 若三燈號已補齊且原本為 pending_photo，自動升級為 待處理
+        const evalAfter = evaluateMissionReadiness(targetMission);
+        targetMission.checks = {
+          clarityOk: evalAfter.clarityOk,
+          locationOk: evalAfter.locationOk,
+          contextOk: evalAfter.contextOk
+        };
+        targetMission.missingItems = evalAfter.missingItems;
+        if (targetMission.status === 'pending_photo' && evalAfter.clarityOk && evalAfter.locationOk && evalAfter.contextOk) {
+          targetMission.status = '待處理';
+        }
+
+        if (state.isDraftMode) {
+          await persistDraft();
+        } else if (isLiveMode()) {
+          // 已歸檔任務補拍：直接上傳新照片至原 Google 硬碟資料夾並更新索引與摘要
+          setBusy(true, '補傳至 Google 硬碟...', `正在寫入【${photoObj.role}】與更新任務摘要`);
+          try {
+            const addResp = await callGas('addPhotosToMission', {
+              id: targetMission.id,
+              photos: [{
+                role: photoObj.role || '其他',
+                clarity: photoObj.clarity || 'clear',
+                clarityNote: photoObj.clarityNote || '',
+                sizeKB: photoObj.sizeKB || 0,
+                mimeType: photoObj.mimeType || 'image/jpeg',
+                capturedAt: photoObj.capturedAt,
+                base64: photoObj.base64
+              }],
+              updates: {
+                title: targetMission.title,
+                type: targetMission.sourceType || targetMission.type || '',
+                sourceType: targetMission.sourceType || targetMission.type || '',
+                brand: targetMission.brand || '',
+                contact: targetMission.contact || '',
+                phone: targetMission.phone || '',
+                rawText: targetMission.rawText || '',
+                road: targetMission.roadName || targetMission.road || '',
+                roadName: targetMission.roadName || targetMission.road || '',
+                addressOrIntersection: targetMission.locationClue || targetMission.addressOrIntersection || '',
+                locationClue: targetMission.locationClue || targetMission.addressOrIntersection || '',
+                geocodedAddress: targetMission.geocodedAddress || '',
+                note: targetMission.fieldNote || targetMission.note || '',
+                fieldNote: targetMission.fieldNote || targetMission.note || '',
+                sceneSignals: targetMission.sceneSignals || [],
+                agentAngle: targetMission.agentAngle || '',
+                nextCheck: targetMission.nextCheck || '',
+                gps: targetMission.gps || null,
+                status: targetMission.status,
+                checks: targetMission.checks,
+                missingItems: targetMission.missingItems
+              }
+            }, 60000);
+
+            if (addResp.added && addResp.added[0]) {
+              photoObj.fileId = addResp.added[0].fileId;
+              photoObj.fileName = addResp.added[0].fileName;
+              photoObj.fileUrl = addResp.added[0].fileUrl;
+              photoObj.thumbnailUrl = addResp.added[0].thumbnailUrl;
+            }
+            targetMission.photoCount = targetMission.photos.length;
+            showToast(`已補拍並歸檔至原資料夾（${targetMission.photoCount} 張）`, 'ok');
+          } catch (upErr) {
+            showToast('補傳硬碟失敗：' + upErr.message, 'err');
+          }
+        } else {
+          targetMission.photoCount = targetMission.photos.length;
+          await dbSet('kv', 'demoMissions', state.missions);
+        }
+
         renderMissionDetail();
       } catch (err) {
         showToast('處理照片失敗：' + err.message, 'err');
