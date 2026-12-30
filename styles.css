@@ -1839,7 +1839,7 @@ textarea {
   white-space: nowrap;
 }
 
-.crm-status-pill.is-demo {
+.crm-status-pill.is-unconfigured {
   background: var(--warn-soft);
   color: var(--warn);
 }
@@ -1899,6 +1899,10 @@ textarea {
   justify-content: space-between;
   margin-top: 11px;
   padding: 0 2px;
+}
+
+.crm-options-end {
+  justify-content: flex-end;
 }
 
 .crm-check-label {

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cclin-field-scout-v1.0.7';
+const CACHE_NAME = 'cclin-field-scout-v1.0.7-r3';
 const ASSETS = [
   './',
   './index.html',

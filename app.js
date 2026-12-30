@@ -25,17 +25,17 @@
   const state = {
     settings: {
       gasUrl: '',
-      token: '',
-      demoMode: true
+      token: ''
     },
-    missions: [],         // Archived missions (from GAS or demo store)
+    missions: [],         // Archived missions from Google Drive _missions_index.json / local cache
+    loadError: '',        // Last sync error or timeout message
+    isLoadingList: false, // True while actively loading missions
     draft: null,          // Active in-progress mission (stored locally in IndexedDB)
     queue: [],            // Pending upload missions for weak-network retry
     activeMission: null,  // Currently viewed mission in detail page
     isDraftMode: false,   // True when detail page is editing active draft
     filterStatus: 'all',
     searchQuery: '',
-    lightboxPhotoIndex: -1,
     db: null
   };
 
@@ -127,31 +127,40 @@
         const parsed = JSON.parse(raw);
         state.settings = {
           gasUrl: String(parsed.gasUrl || '').trim(),
-          token: String(parsed.token || '').trim(),
-          demoMode: parsed.demoMode !== undefined ? Boolean(parsed.demoMode) : !parsed.gasUrl
+          token: String(parsed.token || '').trim()
         };
+        // 自動清除舊版殘留的 demoMode 旗標，避免升級後卡死
+        if (Object.prototype.hasOwnProperty.call(parsed, 'demoMode')) {
+          localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings));
+        }
       }
     } catch (_) {
       // keep defaults
     }
-    if (!state.settings.gasUrl) {
-      state.settings.demoMode = true;
-    }
+    try {
+      localStorage.removeItem('demoMode');
+      localStorage.removeItem('cclin_fs_demo');
+    } catch (_) {}
   }
 
   function saveSettings() {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings));
+    const clean = {
+      gasUrl: String(state.settings.gasUrl || '').trim(),
+      token: String(state.settings.token || '').trim()
+    };
+    state.settings = clean;
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(clean));
     updateConnectionBadge();
   }
 
   function isLiveMode() {
-    return !state.settings.demoMode && Boolean(state.settings.gasUrl);
+    return Boolean(state.settings.gasUrl);
   }
 
   function updateConnectionBadge() {
     const badge = $('btn-conn-badge');
     const label = $('conn-label');
-    badge.classList.remove('conn-live', 'conn-demo', 'conn-offline');
+    badge.classList.remove('conn-live', 'conn-demo', 'conn-offline', 'conn-unconfigured');
     if (isLiveMode()) {
       if (!navigator.onLine) {
         badge.classList.add('conn-offline');
@@ -161,8 +170,8 @@
         label.textContent = '已連硬碟';
       }
     } else {
-      badge.classList.add('conn-demo');
-      label.textContent = '展示模式';
+      badge.classList.add('conn-unconfigured');
+      label.textContent = '未設定雲端';
     }
   }
 
@@ -222,73 +231,6 @@
     } finally {
       clearTimeout(timer);
     }
-  }
-
-  /* ==================== Seed Demo Data ==================== */
-  function createDemoSeedMissions() {
-    const now = Date.now();
-    return [
-      {
-        id: 'demo_m001',
-        missionCode: 'M001',
-        folderName: '2026-12-30_文心路三段_M001',
-        folderUrl: '',
-        title: '文心路三段 屋主自售看板',
-        sourceType: '屋主自售',
-        brand: '屋主自售',
-        contact: '陳先生',
-        phone: '0912-345-678',
-        rawText: '售 1880萬\n權狀 42.5坪 3房2廳2衛\n含坡道平面車位',
-        locationClue: '文心路三段 268 號旁',
-        roadName: '文心路三段',
-        geocodedAddress: '台中市西屯區文心路三段268號',
-        fieldNote: '二樓陽台掛紅布條，樓下是超商轉角',
-        gps: { lat: 24.1632, lng: 120.6468, accuracy: 12 },
-        startedAt: new Date(now - 1000 * 60 * 95).toISOString(),
-        endedAt: new Date(now - 1000 * 60 * 91).toISOString(),
-        archivedAt: new Date(now - 1000 * 60 * 91).toISOString(),
-        status: 'ready_to_pitch',
-        checks: { clarityOk: true, locationOk: true, contextOk: true },
-        missingItems: [],
-        photoCount: 3,
-        photos: [
-          { fileName: '01_看板.jpg', role: '看板', clarity: 'clear', sizeKB: 92 },
-          { fileName: '02_門牌.jpg', role: '門牌', clarity: 'clear', sizeKB: 78 },
-          { fileName: '03_外觀.jpg', role: '外觀', clarity: 'clear', sizeKB: 124 }
-        ],
-        crmImportedAt: '',
-        crmRefId: ''
-      },
-      {
-        id: 'demo_m002',
-        missionCode: 'M002',
-        folderName: '2026-12-29_公益路二段_M002',
-        folderUrl: '',
-        title: '公益路二段 轉角店面招租',
-        sourceType: '店家招租',
-        brand: '林太太',
-        contact: '林小姐',
-        phone: '0933-888-201',
-        rawText: '黃金角店出租 面寬8米 適合診所咖啡廳',
-        locationClue: '',
-        roadName: '公益路二段',
-        geocodedAddress: '',
-        fieldNote: '鐵捲門拉下來，側面有貼紅紙',
-        gps: { lat: 24.1511, lng: 120.6499, accuracy: 18 },
-        startedAt: new Date(now - 1000 * 60 * 60 * 18).toISOString(),
-        endedAt: new Date(now - 1000 * 60 * 60 * 18 + 180000).toISOString(),
-        archivedAt: new Date(now - 1000 * 60 * 60 * 18 + 180000).toISOString(),
-        status: 'pending_photo',
-        checks: { clarityOk: true, locationOk: false, contextOk: true },
-        missingItems: ['補拍門牌或輸入路口'],
-        photoCount: 1,
-        photos: [
-          { fileName: '01_看板.jpg', role: '看板', clarity: 'clear', sizeKB: 108 }
-        ],
-        crmImportedAt: '',
-        crmRefId: ''
-      }
-    ];
   }
 
   /* ==================== Image Compression (Canvas) ==================== */
@@ -450,63 +392,6 @@
     };
   }
 
-  /* ==================== Mock AI for Demo Mode ==================== */
-  function simulateAiAnalysis(mission) {
-    const count = (mission.photos || []).length;
-    if (count === 1) {
-      return {
-        photoRole: '看板',
-        clarity: 'warn',
-        clarityNote: '展示模擬：看板清楚但尚無門牌與外觀照',
-        sourceType: '屋主自售',
-        brand: '屋主自售',
-        contact: '張小姐',
-        phone: '0928-123-456',
-        rawText: '屋主自售 1580萬\n邊間採光佳 3房2廳 含車位',
-        locationClue: mission.locationClue || '',
-        roadName: mission.roadName || '中正路二段',
-        hasHouseNumber: false,
-        hasExterior: false,
-        suggestedTitle: '中正路二段 屋主自售',
-        missingHints: ['補拍門牌或輸入路口', '補拍物件外觀']
-      };
-    }
-    if (count === 2) {
-      return {
-        photoRole: '門牌',
-        clarity: 'clear',
-        clarityNote: '門牌數字清晰可讀',
-        sourceType: mission.sourceType || '屋主自售',
-        brand: mission.brand || '屋主自售',
-        contact: mission.contact || '張小姐',
-        phone: mission.phone || '0928-123-456',
-        rawText: mission.rawText || '',
-        locationClue: mission.locationClue || '中正路二段 128 號',
-        roadName: mission.roadName || '中正路二段',
-        hasHouseNumber: true,
-        hasExterior: false,
-        suggestedTitle: '中正路二段128號 自售',
-        missingHints: ['補拍物件外觀或填一句現場備註']
-      };
-    }
-    return {
-      photoRole: '外觀',
-      clarity: 'clear',
-      clarityNote: '外觀完整清晰',
-      sourceType: mission.sourceType || '屋主自售',
-      brand: mission.brand || '屋主自售',
-      contact: mission.contact || '張小姐',
-      phone: mission.phone || '0928-123-456',
-      rawText: mission.rawText || '',
-      locationClue: mission.locationClue || '中正路二段 128 號',
-      roadName: mission.roadName || '中正路二段',
-      hasHouseNumber: true,
-      hasExterior: true,
-      suggestedTitle: mission.title || '中正路二段128號 自售',
-      missingHints: []
-    };
-  }
-
   /* ==================== Merge AI Output into Mission ==================== */
   function mergeAiResult(mission, photoObj, ai) {
     photoObj.role = ai.photoRole || photoObj.role || '看板';
@@ -613,23 +498,52 @@
     });
 
     $('count-all').textContent = String(state.missions.length);
-    if (state.missions.length === 0) {
+    if (!isLiveMode()) {
+      $('list-summary-text').textContent = '未設定雲端';
+    } else if (state.isLoadingList) {
+      $('list-summary-text').textContent = '同步 Google 硬碟中...';
+    } else if (state.loadError) {
+      $('list-summary-text').textContent = `載入失敗（快取 ${filtered.length} 筆）`;
+    } else if (state.missions.length === 0) {
       $('list-summary-text').textContent = '目前尚無任務';
     } else {
-      $('list-summary-text').textContent = isLiveMode()
-        ? `共 ${filtered.length} 筆（Google 硬碟同步）`
-        : `共 ${filtered.length} 筆（展示本機資料）`;
+      $('list-summary-text').textContent = `共 ${filtered.length} 筆（Google 硬碟同步）`;
     }
 
     const listEl = $('mission-list');
     if (filtered.length === 0) {
-      const emptyTitle = state.missions.length === 0 ? '目前尚無任務' : '找不到符合條件的任務';
-      listEl.innerHTML = `
-        <div class="empty-state">
-          <strong>${emptyTitle}</strong>
-          <div>按上方「＋ 開始新任務」即可現場拍照辨識與歸檔。</div>
-        </div>
-      `;
+      if (!isLiveMode()) {
+        listEl.innerHTML = `
+          <div class="empty-state">
+            <strong>尚未設定雲端連線</strong>
+            <div>請點右上角「未設定雲端」填入 GAS 網址與存取密鑰。</div>
+          </div>
+        `;
+      } else if (state.loadError) {
+        listEl.innerHTML = `
+          <div class="empty-state">
+            <strong>讀取雲端清單失敗</strong>
+            <div>${escapeHtml(state.loadError)}</div>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-empty-retry" style="margin-top:12px;">↻ 重新整理</button>
+          </div>
+        `;
+        const retryBtn = $('btn-empty-retry');
+        if (retryBtn) retryBtn.addEventListener('click', () => loadMissions(true));
+      } else if (state.isLoadingList) {
+        listEl.innerHTML = `
+          <div class="empty-state">
+            <strong>正在讀取 Google 硬碟清單...</strong>
+          </div>
+        `;
+      } else {
+        const emptyTitle = state.missions.length === 0 ? '目前尚無任務' : '找不到符合條件的任務';
+        listEl.innerHTML = `
+          <div class="empty-state">
+            <strong>${emptyTitle}</strong>
+            <div>按上方「＋ 開始新任務」即可現場拍照辨識與歸檔。</div>
+          </div>
+        `;
+      }
       return;
     }
 
@@ -692,7 +606,7 @@
     $('mission-head-title').textContent = m.title || m.roadName || '新外勤任務';
     $('mission-head-sub').textContent = isDraft
       ? '暫存於手機・結束任務才整包寫入 Google 硬碟'
-      : `已歸檔・${m.folderName || '本機展示'}`;
+      : `已歸檔・${m.folderName || 'Google 硬碟'}`;
 
     const driveBtn = $('btn-open-drive');
     const inlineDriveBtn = $('btn-drive-folder-inline');
@@ -774,7 +688,7 @@
     const archBox = $('archived-meta-box');
     if (!isDraft) {
       archBox.classList.remove('hidden');
-      $('archived-folder-name').textContent = `資料夾：${m.folderName || '（展示模式）'}`;
+      $('archived-folder-name').textContent = `資料夾：${m.folderName || '（未記錄）'}`;
       $('archived-crm-slot').textContent = m.crmImportedAt
         ? `CRM 已匯入：${formatTimeShort(m.crmImportedAt)} (${m.crmRefId || ''})`
         : 'CRM 狀態：預留欄位（尚未匯入）';
@@ -998,11 +912,7 @@
       return;
     }
     if (!isLiveMode()) {
-      mission.geocodedAddress = `模擬中文地址（${mission.gps.lat.toFixed(4)}, ${mission.gps.lng.toFixed(4)} 附近）`;
-      if (!mission.roadName) mission.roadName = '中正路二段';
-      renderMissionDetail();
-      await persistDraft();
-      if (!silent) showToast('展示模式：已填入模擬地址', 'ok');
+      if (!silent) showToast('請先於「☁ 雲端設定」填寫 GAS 網址與存取密鑰', 'warn');
       return;
     }
 
@@ -1173,11 +1083,9 @@
             showToast('照片已保留・' + aiErr.message, 'warn');
           }
         } else {
-          setBusy(true, '展示模式模擬辨識...', `已壓縮 ${compressed.sizeKB} KB`);
-          await new Promise((r) => setTimeout(r, 600));
-          const mockAi = simulateAiAnalysis(targetMission);
-          mergeAiResult(targetMission, photoObj, mockAi);
-          showToast(`展示模擬：已識別【${photoObj.role}】(${compressed.sizeKB}KB)`, 'ok');
+          photoObj.clarity = 'warn';
+          photoObj.clarityNote = '尚未設定雲端 GAS，已先保留壓縮照片';
+          showToast('照片已保留，請先設定雲端 GAS 以啟用 AI 辨識', 'warn');
         }
 
         // 若三燈號已補齊且原本為 pending_photo，自動升級為 待處理
@@ -1252,7 +1160,7 @@
           }
         } else {
           targetMission.photoCount = targetMission.photos.length;
-          await dbSet('kv', 'demoMissions', state.missions);
+          await dbSet('kv', 'cachedLiveMissions', state.missions);
         }
 
         renderMissionDetail();
@@ -1384,33 +1292,18 @@
         setBusy(false);
       }
     } else {
-      // Demo Mode 本機歸檔
-      setBusy(true, '展示模式歸檔中...', '建立本機模擬任務包與 任務摘要.txt');
-      await new Promise((r) => setTimeout(r, 450));
-      const seq = String(state.missions.length + 1).padStart(3, '0');
-      const dateYmd = (m.startedAt || new Date().toISOString()).slice(0, 10);
-      const demoRecord = {
-        ...cleanMissionMeta,
-        missionCode: 'M' + seq,
-        folderName: `${dateYmd}_${(m.roadName || m.title || '外勤物件').replace(/\s+/g, '')}_M${seq}`,
-        folderUrl: '',
-        archivedAt: new Date().toISOString(),
-        photoCount: m.photos.length,
-        photos: m.photos.map((p, i) => ({
-          fileName: `${String(i + 1).padStart(2, '0')}_${p.role || '其他'}.jpg`,
-          role: p.role || '其他',
-          clarity: p.clarity || 'clear',
-          sizeKB: p.sizeKB || 0,
-          dataUrl: p.base64
-        }))
-      };
-      if (thumb) await dbSet('thumbs', demoRecord.id, thumb);
-      state.missions.unshift(demoRecord);
-      await dbSet('kv', 'demoMissions', state.missions);
+      // 尚未設定雲端時放入待補上傳佇列，避免遺失照片
+      state.queue.push({
+        mission: cleanMissionMeta,
+        photos: photosPayload,
+        thumbUrl: thumb,
+        failedAt: new Date().toISOString(),
+        lastError: '尚未設定 GAS 網址與存取密鑰'
+      });
+      await dbSet('kv', 'queue', state.queue);
       state.draft = null;
       await dbDel('kv', 'draft');
-      setBusy(false);
-      showToast(`展示歸檔完成：${demoRecord.missionCode}`, 'ok');
+      showToast('尚未設定雲端，已先保存至待補上傳佇列', 'warn');
       showView('home');
       renderHome();
     }
@@ -1418,7 +1311,7 @@
 
   async function retryUploadQueue() {
     if (!isLiveMode()) {
-      showToast('請先於設定頁填寫 GAS Web App URL 並關閉展示模式', 'warn');
+      showToast('請先於「☁ 雲端設定」填寫 GAS 網址與存取密鑰', 'warn');
       return;
     }
     if (state.queue.length === 0) return;
@@ -1493,8 +1386,8 @@
         if (!silent) showToast('同步失敗：' + err.message, 'err');
       }
     } else {
-      await dbSet('kv', 'demoMissions', state.missions);
-      if (!silent) showToast('已更新本機任務資料', 'ok');
+      await dbSet('kv', 'cachedLiveMissions', state.missions);
+      if (!silent) showToast('請先設定雲端以同步更新', 'warn');
     }
   }
 
@@ -1503,19 +1396,17 @@
     if (!m || state.isDraftMode) return;
     const msg = isLiveMode()
       ? `確定刪除「${m.title}」？這將連同 Google 硬碟子資料夾一起移至垃圾桶。`
-      : `確定從展示清單刪除「${m.title}」？`;
+      : `確定從清單刪除「${m.title}」？`;
     if (!confirm(msg)) return;
 
-    setBusy(true, '刪除任務中...', isLiveMode() ? '同步清理 Google 硬碟資料夾' : '更新本機資料');
+    setBusy(true, '刪除任務中...', isLiveMode() ? '同步清理 Google 硬碟資料夾' : '更新本機快取');
     try {
       if (isLiveMode()) {
         await callGas('deleteMission', { id: m.id, folderId: m.folderId || '' }, 25000);
       }
       state.missions = state.missions.filter((x) => x.id !== m.id);
       await dbDel('thumbs', m.id);
-      if (!isLiveMode()) {
-        await dbSet('kv', 'demoMissions', state.missions);
-      }
+      await dbSet('kv', 'cachedLiveMissions', state.missions);
       state.activeMission = null;
       showToast('已刪除任務', 'ok');
       showView('home');
@@ -1527,31 +1418,45 @@
     }
   }
 
-  /* ==================== Load Missions ==================== */
+  /* ==================== Load Missions (含 9 秒超時保護) ==================== */
   async function loadMissions(showFeedback = false) {
-    if (isLiveMode()) {
-      if (showFeedback) setBusy(true, '同步 Google 硬碟...', '讀取 _missions_index.json');
-      try {
-        const res = await callGas('listMissions', {}, 25000);
-        state.missions = Array.isArray(res.missions) ? res.missions : [];
-        await dbSet('kv', 'cachedLiveMissions', state.missions);
-        if (showFeedback) showToast(`已同步 ${state.missions.length} 筆任務`, 'ok');
-      } catch (err) {
-        const cached = await dbGet('kv', 'cachedLiveMissions');
-        state.missions = Array.isArray(cached) ? cached : [];
-        if (showFeedback) showToast('連線失敗，顯示快取清單：' + err.message, 'warn');
-      } finally {
-        if (showFeedback) setBusy(false);
-      }
-    } else {
-      let demo = await dbGet('kv', 'demoMissions');
-      if (!Array.isArray(demo)) {
-        demo = createDemoSeedMissions();
-        await dbSet('kv', 'demoMissions', demo);
-      }
-      state.missions = demo;
+    state.loadError = '';
+
+    // 先讀取本地快取，避免畫面空白或卡在載入中
+    const cached = await dbGet('kv', 'cachedLiveMissions');
+    if (Array.isArray(cached) && cached.length > 0 && state.missions.length === 0) {
+      state.missions = cached;
     }
+
+    if (!isLiveMode()) {
+      state.isLoadingList = false;
+      state.missions = Array.isArray(cached) ? cached : [];
+      renderHome();
+      return;
+    }
+
+    state.isLoadingList = true;
     renderHome();
+    if (showFeedback) setBusy(true, '同步 Google 硬碟...', '讀取 _missions_index.json');
+
+    try {
+      const res = await callGas('listMissions', {}, 9000);
+      state.missions = Array.isArray(res.missions) ? res.missions : [];
+      state.loadError = '';
+      await dbSet('kv', 'cachedLiveMissions', state.missions);
+      if (showFeedback) showToast(`已同步 ${state.missions.length} 筆任務`, 'ok');
+    } catch (err) {
+      const isTimeout = err && (err.name === 'AbortError' || String(err.message || '').includes('aborted'));
+      state.loadError = isTimeout
+        ? '連線逾時（超過 9 秒無回應），請確認網路後點重新整理。'
+        : String(err && err.message ? err.message : err);
+      state.missions = Array.isArray(cached) ? cached : [];
+      if (showFeedback) showToast('連線失敗：' + state.loadError, 'warn');
+    } finally {
+      state.isLoadingList = false;
+      if (showFeedback) setBusy(false);
+      renderHome();
+    }
   }
 
   /* ==================== Modals ==================== */
@@ -1626,14 +1531,13 @@
     const pill = $('crm-cloud-status-pill');
     if (!pill) return;
     const live = isLiveMode();
-    pill.textContent = live ? '已設定雲端' : '展示模式';
-    pill.classList.toggle('is-demo', !live);
+    pill.textContent = live ? '已設定雲端' : '未設定雲端';
+    pill.classList.toggle('is-unconfigured', !live);
   }
 
   function openSettingsModal() {
     $('set-gas-url').value = state.settings.gasUrl;
     $('set-token').value = state.settings.token;
-    $('set-demo-mode').checked = state.settings.demoMode;
     $('settings-test-result').classList.add('hidden');
     updateCloudStatusPill();
     updateGasCodePreview();
@@ -1876,36 +1780,24 @@
     $('btn-save-test-settings').addEventListener('click', async () => {
       const url = $('set-gas-url').value.trim();
       const tok = $('set-token').value.trim();
-      const demo = $('set-demo-mode').checked;
       const out = $('settings-test-result');
       out.classList.remove('hidden', 'ok', 'err');
 
       state.settings.gasUrl = url;
       state.settings.token = tok;
-      state.settings.demoMode = demo || !url;
       saveSettings();
       updateCloudStatusPill();
-
-      // 若使用展示模式或尚未填網址，直接儲存即可
-      if (state.settings.demoMode) {
-        out.classList.add('ok');
-        out.textContent = url
-          ? '已儲存設定（目前維持展示模式，關閉即可連線正式 GAS）。'
-          : '已儲存本機設定（未填網址，維持展示模式）。';
-        showToast('設定已儲存', 'ok');
-        await loadMissions(false);
-        return;
-      }
 
       if (!url || !tok) {
         out.classList.add('err');
         out.textContent = '請先填寫 Google Apps Script 網址與專屬密鑰。';
+        await loadMissions(false);
         return;
       }
 
       out.textContent = '連線測試中...';
       try {
-        const res = await callGas('ping', {}, 20000);
+        const res = await callGas('ping', {}, 15000);
         out.classList.add('ok');
         const geminiText = res.geminiConfigured ? 'Gemini 金鑰已設定' : '⚠️ Gemini 金鑰尚未設定';
         out.textContent = `✓ 連線正常｜${geminiText}｜Drive 資料夾就緒（${res.missionCount} 筆）`;
@@ -1916,17 +1808,6 @@
         out.textContent = '連線失敗：' + err.message;
         showToast('連線失敗：' + err.message, 'err');
       }
-    });
-
-    $('btn-reset-demo').addEventListener('click', async () => {
-      if (!confirm('要重設本機展示任務嗎？（不會影響 Google 硬碟資料）')) return;
-      const demo = createDemoSeedMissions();
-      await dbSet('kv', 'demoMissions', demo);
-      if (!isLiveMode()) {
-        state.missions = demo;
-        renderHome();
-      }
-      showToast('已重設展示資料', 'ok');
     });
 
     // Generic modal close
@@ -1956,6 +1837,8 @@
     loadSettings();
     try {
       state.db = await openDB();
+      // 自動清理舊版殘留的 demoMissions 快取
+      await dbDel('kv', 'demoMissions');
       state.draft = await dbGet('kv', 'draft');
       const q = await dbGet('kv', 'queue');
       state.queue = Array.isArray(q) ? q : [];
