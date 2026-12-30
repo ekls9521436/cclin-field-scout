@@ -613,15 +613,20 @@
     });
 
     $('count-all').textContent = String(state.missions.length);
-    $('list-summary-text').textContent = isLiveMode()
-      ? `共 ${filtered.length} 筆（Google 硬碟同步）`
-      : `共 ${filtered.length} 筆（展示本機資料）`;
+    if (state.missions.length === 0) {
+      $('list-summary-text').textContent = '目前尚無任務';
+    } else {
+      $('list-summary-text').textContent = isLiveMode()
+        ? `共 ${filtered.length} 筆（Google 硬碟同步）`
+        : `共 ${filtered.length} 筆（展示本機資料）`;
+    }
 
     const listEl = $('mission-list');
     if (filtered.length === 0) {
+      const emptyTitle = state.missions.length === 0 ? '目前尚無任務' : '找不到符合條件的任務';
       listEl.innerHTML = `
         <div class="empty-state">
-          <strong>找不到符合條件的任務</strong>
+          <strong>${emptyTitle}</strong>
           <div>按上方「＋ 開始新任務」即可現場拍照辨識與歸檔。</div>
         </div>
       `;
@@ -888,7 +893,9 @@
     m.rawText = $('field-rawtext').value.trim();
     m.locationClue = $('field-location').value.trim();
     m.roadName = $('field-road').value.trim();
-    m.fieldNote = $('field-note').value.trim();
+    const rawNote = $('field-note').value.trim();
+    const notePlaceholder = $('field-note').getAttribute('placeholder') || '';
+    m.fieldNote = (rawNote && rawNote === notePlaceholder) ? '' : rawNote;
     m.agentAngle = $('field-agent-angle').value.trim();
     m.nextCheck = $('field-next-check').value.trim();
     if (!state.isDraftMode) {
@@ -1416,12 +1423,29 @@
   }
 
   /* ==================== Modals ==================== */
+  let activeModalId = null;
+
   function openModal(id) {
     $(id).classList.remove('hidden');
+    if (activeModalId !== id) {
+      activeModalId = id;
+      try {
+        history.pushState({ modalId: id }, '');
+      } catch (_) {}
+    }
   }
 
-  function closeModal(id) {
-    $(id).classList.add('hidden');
+  function closeModal(id, fromPopState = false) {
+    const el = $(id);
+    if (el) el.classList.add('hidden');
+    if (activeModalId === id) {
+      activeModalId = null;
+      if (!fromPopState && history.state && history.state.modalId === id) {
+        try {
+          history.back();
+        } catch (_) {}
+      }
+    }
   }
 
   function openIntersectionModal() {
@@ -1796,8 +1820,23 @@
     });
     document.querySelectorAll('.modal-backdrop').forEach((bd) => {
       bd.addEventListener('click', (e) => {
-        if (e.target === bd) bd.classList.add('hidden');
+        if (e.target === bd) closeModal(bd.id);
       });
+    });
+
+    // 點擊照片檢視頁的深色背景空白處即可關閉
+    const lightboxWrap = document.querySelector('#modal-lightbox .lightbox-img-wrap');
+    if (lightboxWrap) {
+      lightboxWrap.addEventListener('click', (e) => {
+        if (e.target === lightboxWrap) closeModal('modal-lightbox');
+      });
+    }
+
+    // 支援手機系統返回手勢關閉彈窗
+    window.addEventListener('popstate', () => {
+      if (activeModalId) {
+        closeModal(activeModalId, true);
+      }
     });
 
     // Online / offline listeners
@@ -1818,7 +1857,11 @@
     }
 
     bindEvents();
-    await loadMissions(false);
+    try {
+      await loadMissions(false);
+    } catch (_) {
+      renderHome();
+    }
 
     // Register Service Worker
     if ('serviceWorker' in navigator) {
