@@ -1479,11 +1479,20 @@
     }
   }
 
+  function updateCloudStatusPill() {
+    const pill = $('crm-cloud-status-pill');
+    if (!pill) return;
+    const live = isLiveMode();
+    pill.textContent = live ? '已設定雲端' : '展示模式';
+    pill.classList.toggle('is-demo', !live);
+  }
+
   function openSettingsModal() {
     $('set-gas-url').value = state.settings.gasUrl;
     $('set-token').value = state.settings.token;
     $('set-demo-mode').checked = state.settings.demoMode;
     $('settings-test-result').classList.add('hidden');
+    updateCloudStatusPill();
     updateGasCodePreview();
     openModal('modal-settings');
   }
@@ -1667,14 +1676,15 @@
       showToast('已刪除照片', 'ok');
     });
 
-    // Settings Modal (☁ 雲端設定 UX)
-    document.querySelectorAll('[data-toggle-visibility]').forEach((btn) => {
+    // Settings Modal (☁ 雲端設定 - CRM 簡潔風格)
+    document.querySelectorAll('[data-toggle-both-secrets]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const target = $(btn.dataset.toggleVisibility);
-        if (!target) return;
-        const isPwd = target.type === 'password';
-        target.type = isPwd ? 'text' : 'password';
-        btn.textContent = isPwd ? '🙈' : '👁';
+        const urlEl = $('set-gas-url');
+        const tokEl = $('set-token');
+        const show = urlEl.type === 'password' || tokEl.type === 'password';
+        urlEl.type = show ? 'text' : 'password';
+        tokEl.type = show ? 'text' : 'password';
+        btn.textContent = show ? '隱藏密鑰' : '顯示密鑰';
       });
     });
 
@@ -1735,6 +1745,7 @@
       state.settings.token = tok;
       state.settings.demoMode = demo || !url;
       saveSettings();
+      updateCloudStatusPill();
 
       // 若使用展示模式或尚未填網址，直接儲存即可
       if (state.settings.demoMode) {

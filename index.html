@@ -409,89 +409,76 @@
       </div>
     </div>
 
-    <!-- Settings Modal (比照 CRM 雲端設定 UX) -->
+    <!-- Settings Modal (對齊 C.C.LIN CRM 簡潔風格) -->
     <div id="modal-settings" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
       <div class="modal-sheet modal-sheet-tall">
-        <div class="modal-head">
-          <h3 id="settings-title">☁ 雲端設定（GAS 與硬碟歸檔）</h3>
-          <button type="button" class="icon-btn" data-close-modal="modal-settings" aria-label="關閉">✕</button>
+        <div class="modal-head crm-modal-head">
+          <h3 id="settings-title">☁ 雲端設定</h3>
+          <button type="button" class="crm-close-btn" data-close-modal="modal-settings" aria-label="關閉">×</button>
         </div>
-        <div class="modal-body">
-          <div class="notice-card">
-            <strong>安全設計</strong>：<code>GEMINI_API_KEY</code> 僅存於 Google Apps Script「專案設定 → 指令碼屬性」，<strong>絕不寫死在程式碼或前端</strong>；本機 <code>localStorage</code> 只保存 Web App 網址與專屬密鑰。
-          </div>
-
-          <div class="field-group">
-            <label for="set-gas-url" class="field-label">Google Apps Script 網頁應用程式網址</label>
-            <div class="secret-input-row">
-              <input id="set-gas-url" type="password" placeholder="https://script.google.com/macros/s/....../exec" autocomplete="off" />
-              <button type="button" class="btn-inline-icon" data-toggle-visibility="set-gas-url" aria-label="顯示或隱藏網址" title="顯示／隱藏">👁</button>
+        <div class="modal-body crm-modal-body">
+          <div class="crm-panel">
+            <div class="crm-panel-head">
+              <strong class="crm-panel-title">☁ Google 雲端硬碟</strong>
+              <span id="crm-cloud-status-pill" class="crm-status-pill">展示模式</span>
             </div>
-          </div>
+            <p class="crm-panel-sub">密鑰僅存於此裝置本機</p>
 
-          <div class="field-group">
-            <div class="label-with-action">
-              <label for="set-token" class="field-label">專屬存取密鑰（SECRET_TOKEN）</label>
-              <button id="btn-gen-token" type="button" class="mini-action-btn">🎲 產生隨機密鑰</button>
+            <div class="field-group crm-field-group">
+              <label for="set-gas-url" class="field-label crm-label">Google Apps Script</label>
+              <input id="set-gas-url" class="crm-input" type="password" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" />
             </div>
-            <div class="secret-input-row">
-              <input id="set-token" type="password" placeholder="可按右上角自動產生 24 碼隨機密鑰" autocomplete="off" />
-              <button type="button" class="btn-inline-icon" data-toggle-visibility="set-token" aria-label="顯示或隱藏密鑰" title="顯示／隱藏">👁</button>
-            </div>
-          </div>
 
-          <div class="toggle-row">
-            <div>
-              <strong>展示模式（Demo Mode）</strong>
-              <p class="helper-note">未填寫 GAS 網址時自動啟用，可先在本機體驗拍照壓縮、模擬辨識與 3 燈號提醒。</p>
-            </div>
-            <label class="switch">
-              <input id="set-demo-mode" type="checkbox" />
-              <span class="slider"></span>
-            </label>
-          </div>
-
-          <p id="settings-test-result" class="test-result hidden"></p>
-
-          <!-- Collapsible Deployment Guide & One-Click Copy Code.gs -->
-          <details id="gas-guide-details" class="guide-details">
-            <summary class="guide-summary">
-              <span>📘 GAS 部署教學 &amp; 一鍵複製 Code.gs</span>
-              <span class="guide-chevron">展開 ▾</span>
-            </summary>
-            <div class="guide-body">
-              <div class="guide-steps">
-                <strong>初次部署（獨立新專案）</strong>
-                <ol>
-                  <li>打開 <a href="https://script.google.com/" target="_blank" rel="noopener noreferrer">script.google.com</a> → 左上角 <strong>「新專案」</strong>（命名為 <code>C.C.LIN_外勤隨手拍_API</code>，<em>切記不要覆蓋既有 CRM 的 GAS！</em>）。</li>
-                  <li>左側齒輪 <strong>「專案設定」→「指令碼屬性」→「新增指令碼屬性」</strong>：<br />名稱填 <code>GEMINI_API_KEY</code>，值填你的 Google AI Studio API Key → 儲存。</li>
-                  <li>切回 <strong><code>&lt;&gt; 編輯器</code></strong>，清空 <code>Code.gs</code>，點下方按鈕複製腳本貼上並按 <code>Ctrl+S</code> 存檔。</li>
-                  <li>右上角 <strong>「部署 → 新增部署作業」</strong> → 類型選 <strong>網頁應用程式</strong>、執行身分：<strong>我</strong>、誰可以存取：<strong>所有人</strong> → 部署並完成授權。</li>
-                  <li>複製產生的 <code>/exec</code> 網址貼回上方欄位，按 <strong>「儲存並測試連線」</strong>。</li>
-                </ol>
-                <strong>日後腳本升級（網址不變！）</strong>
-                <ol>
-                  <li>覆蓋貼上新版 <code>Code.gs</code> → <code>Ctrl+S</code> 存檔。</li>
-                  <li><strong>「部署 → 管理部署作業 → 鉛筆編輯 → 版本選『建立新版本』→ 部署」</strong>（切勿按「新增部署作業」，否則網址會變）。</li>
-                </ol>
+            <div class="field-group crm-field-group">
+              <div class="label-with-action">
+                <label for="set-token" class="field-label crm-label">存取密鑰</label>
+                <button id="btn-gen-token" type="button" class="crm-text-action">🎲 產生隨機密鑰</button>
               </div>
-
-              <button id="btn-copy-gas" type="button" class="btn btn-primary btn-block btn-copy-gas">
-                📋 一鍵複製 GAS 腳本（自動帶入密鑰）
-              </button>
-              <pre id="gas-code-preview" class="code-preview"></pre>
+              <input id="set-token" class="crm-input" type="password" placeholder="24 碼存取密鑰" autocomplete="off" />
             </div>
-          </details>
 
-          <hr class="divider" />
-          <div class="settings-danger-zone">
-            <span class="muted-meta">目前版本：v1.0.0-beta（獨立前端 PWA）</span>
-            <button id="btn-reset-demo" type="button" class="text-btn danger-text">重設本機展示資料</button>
+            <button id="btn-save-test-settings" type="button" class="btn btn-primary btn-block crm-submit-btn">儲存執行</button>
+
+            <div class="crm-options-row">
+              <label class="crm-check-label">
+                <input id="set-demo-mode" type="checkbox" />
+                <span>展示模式</span>
+              </label>
+              <button type="button" class="crm-link-btn" data-toggle-both-secrets="true">顯示密鑰</button>
+            </div>
+
+            <p id="settings-test-result" class="test-result hidden"></p>
+
+            <details id="gas-guide-details" class="guide-details crm-guide-details">
+              <summary class="guide-summary crm-guide-summary">
+                <span class="crm-tri" aria-hidden="true">▸</span>
+                <span>GAS設定與v1.0.0教學</span>
+              </summary>
+              <div class="guide-body crm-guide-body">
+                <div class="crm-yellow-note">
+                  <strong>v1.0.0 說明</strong>：<code>GEMINI_API_KEY</code> 請填在 GAS「指令碼屬性」，不會寫入腳本。已部署過者貼上新版並選「建立新版本」即可，網址不變。
+                </div>
+                <div class="guide-steps crm-guide-steps">
+                  <ol>
+                    <li>打開 <a href="https://script.google.com/" target="_blank" rel="noopener noreferrer">script.google.com</a> → 點「新專案」（獨立專案，勿覆蓋 CRM）。</li>
+                    <li>左側齒輪「專案設定 → 指令碼屬性」新增 <code>GEMINI_API_KEY</code>。</li>
+                    <li>清空 <code>Code.gs</code>，按下方「<strong>📋 一鍵複製 GAS 腳本 v1.0.0</strong>」貼上並按 Ctrl+S 存檔（已自動帶入密鑰）。</li>
+                    <li>右上「<strong>部署 → 管理部署作業 → 點鉛筆編輯 → 版本選「建立新版本」→ 部署</strong>」（初次選「新增部署作業 → 網頁應用程式 → 執行身分：我／所有人」）。</li>
+                    <li>回到上方按「<strong>儲存執行</strong>」，顯示已連線即可使用！</li>
+                  </ol>
+                </div>
+                <button id="btn-copy-gas" type="button" class="btn btn-primary crm-copy-pill">
+                  📋 一鍵複製 GAS 腳本 v1.0.0（自動帶入密鑰）
+                </button>
+                <pre id="gas-code-preview" class="code-preview crm-code-preview"></pre>
+              </div>
+            </details>
           </div>
-        </div>
-        <div class="modal-foot">
-          <button type="button" class="btn btn-outline" data-close-modal="modal-settings">關閉</button>
-          <button id="btn-save-test-settings" type="button" class="btn btn-primary">儲存並測試連線</button>
+
+          <div class="crm-footer-meta">
+            <span class="muted-meta">v1.0.0</span>
+            <button id="btn-reset-demo" type="button" class="text-btn danger-text">重設展示資料</button>
+          </div>
         </div>
       </div>
     </div>
