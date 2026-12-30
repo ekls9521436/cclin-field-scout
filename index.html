@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#006837" />
+  <meta name="description" content="C.C.LIN 外勤隨手拍：房仲外勤即時拍照 AI 辨識、3 燈號缺漏補拍引導與 Google 硬碟歸檔 PWA。" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="外勤隨手拍" />
+  <title>外勤隨手拍｜C.C.LIN Field Scout</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" href="./icons/icon-192.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+
+    <!-- Hidden file inputs for rear camera capture & album selection -->
+    <input id="input-camera" type="file" accept="image/*" capture="environment" class="sr-only" />
+    <input id="input-gallery" type="file" accept="image/*" multiple class="sr-only" />
+
+    <!-- ==================== PAGE 1: HOME (任務清單) ==================== -->
+    <section id="view-home" class="view view-active" aria-label="外勤任務清單">
+      <header class="topbar">
+        <div class="brand-group">
+          <img src="./icons/icon-192.png" alt="外勤隨手拍" class="brand-logo" />
+          <div class="brand-text">
+            <h1>外勤隨手拍</h1>
+            <span class="brand-sub">C.C.LIN Field Scout <small>v1.0.0-beta</small></span>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button id="btn-conn-badge" type="button" class="conn-chip conn-demo" aria-label="連線狀態與設定">
+            <span class="conn-dot"></span>
+            <span id="conn-label">展示模式</span>
+          </button>
+          <button id="btn-open-settings" type="button" class="icon-btn" aria-label="系統設定">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <main class="page-body home-body">
+        <!-- Active Draft Recovery Banner -->
+        <button id="banner-draft" type="button" class="draft-banner hidden">
+          <div class="draft-banner-left">
+            <span class="draft-pulse"></span>
+            <div>
+              <strong>有一筆進行中的任務</strong>
+              <span id="draft-banner-meta">點擊繼續補拍或歸檔</span>
+            </div>
+          </div>
+          <span class="draft-banner-cta">繼續 ›</span>
+        </button>
+
+        <!-- Weak Network Pending Archive Queue Banner -->
+        <div id="banner-queue" class="queue-banner hidden">
+          <div class="queue-banner-text">
+            <strong>有 <span id="queue-count">0</span> 筆任務待補上傳硬碟</strong>
+            <span>外勤收訊恢復後可一鍵重試，照片不會遺失。</span>
+          </div>
+          <button id="btn-retry-queue" type="button" class="btn btn-sm btn-warning">立即重試</button>
+        </div>
+
+        <!-- Primary Hero Action -->
+        <div class="cta-hero">
+          <button id="btn-start-mission" type="button" class="btn-primary-giant">
+            <span class="giant-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+                <circle cx="12" cy="13" r="4"></circle>
+              </svg>
+            </span>
+            <span class="giant-text">
+              <strong>＋ 開始新任務</strong>
+              <small>拍照即時辨識・缺漏當場提醒・結束整包歸檔</small>
+            </span>
+          </button>
+        </div>
+
+        <!-- Search & Status Filter -->
+        <div class="filter-bar">
+          <div class="search-box">
+            <svg class="search-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <input id="input-search" type="search" placeholder="搜尋路名、品牌、電話或標題..." autocomplete="off" />
+            <button id="btn-clear-search" type="button" class="search-clear hidden" aria-label="清除搜尋">✕</button>
+          </div>
+          <div id="filter-pills" class="pill-scroll" role="tablist" aria-label="任務狀態篩選">
+            <button type="button" class="filter-pill active" data-status="all">全部 <span class="pill-count" id="count-all">0</span></button>
+            <button type="button" class="filter-pill" data-status="pending_photo">待補拍</button>
+            <button type="button" class="filter-pill" data-status="verifying">待查證</button>
+            <button type="button" class="filter-pill" data-status="ready_to_pitch">可開發</button>
+            <button type="button" class="filter-pill" data-status="imported_to_crm">已轉CRM</button>
+            <button type="button" class="filter-pill" data-status="ignored">略過</button>
+          </div>
+        </div>
+
+        <!-- Mission List Header -->
+        <div class="list-meta-row">
+          <span id="list-summary-text">載入中...</span>
+          <button id="btn-refresh-list" type="button" class="text-btn">↻ 重新整理</button>
+        </div>
+
+        <!-- Mission Cards Container -->
+        <div id="mission-list" class="mission-list"></div>
+      </main>
+    </section>
+
+    <!-- ==================== PAGE 2: MISSION DETAIL (任務中／詳情頁) ==================== -->
+    <section id="view-mission" class="view" aria-label="單一任務包">
+      <header class="topbar topbar-detail">
+        <button id="btn-back-home" type="button" class="icon-btn" aria-label="返回任務清單">
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="15 18 9 12 15 6"></polyline>
+          </svg>
+        </button>
+        <div class="detail-head-text">
+          <div class="detail-title-row">
+            <span id="mission-code-badge" class="code-badge">拍攝中</span>
+            <h2 id="mission-head-title">新外勤任務</h2>
+          </div>
+          <span id="mission-head-sub" class="detail-head-sub">暫存於手機・尚未寫入 Google 硬碟</span>
+        </div>
+        <a id="btn-open-drive" href="#" target="_blank" rel="noopener noreferrer" class="icon-btn hidden" aria-label="開啟 Google 硬碟資料夾" title="開啟 Google 硬碟資料夾">
+          <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+          </svg>
+        </a>
+      </header>
+
+      <main class="page-body detail-body">
+        <!-- 3-Light Readiness Checklist Bar -->
+        <section class="card lights-card" aria-label="3 燈號防呆檢查">
+          <div class="lights-grid">
+            <div id="light-clarity" class="light-item light-red">
+              <span class="light-bulb" aria-hidden="true"></span>
+              <span class="light-name">清晰資訊</span>
+              <span class="light-sub" id="light-clarity-sub">電話／品牌／原文</span>
+            </div>
+            <div id="light-location" class="light-item light-red">
+              <span class="light-bulb" aria-hidden="true"></span>
+              <span class="light-name">明確地點</span>
+              <span class="light-sub" id="light-location-sub">門牌或路口</span>
+            </div>
+            <div id="light-context" class="light-item light-red">
+              <span class="light-bulb" aria-hidden="true"></span>
+              <span class="light-name">現場脈絡</span>
+              <span class="light-sub" id="light-context-sub">外觀或備註</span>
+            </div>
+          </div>
+
+          <!-- Dynamic Missing Hints Banner -->
+          <div id="hints-box" class="hints-box hidden">
+            <div class="hints-title">⚠️ 缺漏與補拍提醒</div>
+            <ul id="hints-list" class="hints-list"></ul>
+            <div id="hints-quick-actions" class="hints-actions"></div>
+          </div>
+          <div id="all-clear-box" class="all-clear-box hidden">
+            ✓ 3 項防呆檢查已全部就緒，可直接結束任務並整包歸檔！
+          </div>
+        </section>
+
+        <!-- Photos Strip & Capture Controls -->
+        <section class="card section-card">
+          <div class="section-head">
+            <h3>照片清單 <span id="photo-count-badge" class="count-tag">0 張</span></h3>
+            <span id="photo-total-size" class="muted-meta"></span>
+          </div>
+
+          <div id="photo-strip" class="photo-strip"></div>
+
+          <div id="capture-controls" class="capture-row">
+            <button id="btn-take-photo" type="button" class="btn btn-capture-main">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+                <circle cx="12" cy="13" r="4"></circle>
+              </svg>
+              <span id="btn-take-photo-label">拍第一張</span>
+            </button>
+            <button id="btn-pick-gallery" type="button" class="btn btn-capture-sub">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+                <circle cx="8.5" cy="8.5" r="1.5"></circle>
+                <polyline points="21 15 16 10 5 21"></polyline>
+              </svg>
+              <span>相簿</span>
+            </button>
+          </div>
+          <p id="capture-tip" class="helper-note">拍照後自動壓縮（最長邊 1024px、JPEG 74% 約 60～150 KB），立即送 Gemini Flash 判讀並合併欄位。</p>
+        </section>
+
+        <!-- Editable Fields -->
+        <section class="card section-card">
+          <div class="section-head">
+            <h3>辨識與手改欄位</h3>
+            <span class="muted-meta">可隨時手動修正</span>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label">來源類型</label>
+            <div id="source-type-chips" class="chip-grid">
+              <button type="button" class="choice-chip" data-value="屋主自售">屋主自售</button>
+              <button type="button" class="choice-chip" data-value="同業看板">同業看板</button>
+              <button type="button" class="choice-chip" data-value="店家招租">店家招租</button>
+              <button type="button" class="choice-chip" data-value="公告">公告</button>
+              <button type="button" class="choice-chip" data-value="其他">其他</button>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label for="field-title" class="field-label">任務標題</label>
+            <input id="field-title" type="text" placeholder="自動依路名／品牌產生，可自訂" />
+          </div>
+
+          <div class="field-row-2">
+            <div class="field-group">
+              <label for="field-brand" class="field-label">品牌／公司</label>
+              <input id="field-brand" type="text" placeholder="例：住商、信義、屋主" />
+            </div>
+            <div class="field-group">
+              <label for="field-contact" class="field-label">聯絡人</label>
+              <input id="field-contact" type="text" placeholder="例：陳小姐、王先生" />
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label for="field-phone" class="field-label">電話</label>
+            <input id="field-phone" type="tel" placeholder="例：0912-345-678" />
+          </div>
+
+          <div class="field-group">
+            <label for="field-rawtext" class="field-label">看板原文（價格／坪數／樓層）</label>
+            <textarea id="field-rawtext" rows="3" placeholder="AI 辨識後會自動填入，亦可手動補充..."></textarea>
+          </div>
+
+          <div class="field-group">
+            <div class="label-with-action">
+              <label for="field-location" class="field-label">門牌或路口描述</label>
+              <button id="btn-open-intersection" type="button" class="mini-action-btn">＋ 快捷填路口</button>
+            </div>
+            <input id="field-location" type="text" placeholder="例：中正路二段 128 號 或 中正路 × 民生路 路口" />
+          </div>
+
+          <div class="field-group">
+            <label for="field-road" class="field-label">乾淨路名／路段（預留查行情用）</label>
+            <input id="field-road" type="text" placeholder="例：中正路二段" />
+          </div>
+
+          <div class="field-group">
+            <label for="field-note" class="field-label">現場備註</label>
+            <textarea id="field-note" rows="2" placeholder="例：二樓窗戶貼自售、轉角鐵皮圍籬旁..."></textarea>
+          </div>
+
+          <div id="status-edit-group" class="field-group hidden">
+            <label for="field-status" class="field-label">任務狀態（預留 CRM 串接）</label>
+            <select id="field-status">
+              <option value="pending_photo">待補拍 (pending_photo)</option>
+              <option value="verifying">待查證 (verifying)</option>
+              <option value="ready_to_pitch">可開發 (ready_to_pitch)</option>
+              <option value="imported_to_crm">已轉CRM (imported_to_crm)</option>
+              <option value="ignored">略過 (ignored)</option>
+            </select>
+          </div>
+        </section>
+
+        <!-- Time & GPS Location Card -->
+        <section class="card section-card">
+          <div class="section-head">
+            <h3>時間與 GPS 定位</h3>
+            <span id="gps-status-chip" class="status-tag tag-neutral">尚未定位</span>
+          </div>
+
+          <div class="meta-kv-list">
+            <div class="meta-kv">
+              <span class="kv-key">開始時間</span>
+              <span id="meta-started-at" class="kv-val">-</span>
+            </div>
+            <div class="meta-kv">
+              <span class="kv-key">結束時間</span>
+              <span id="meta-ended-at" class="kv-val">進行中</span>
+            </div>
+            <div class="meta-kv">
+              <span class="kv-key">GPS 座標</span>
+              <span id="meta-gps-coords" class="kv-val">-</span>
+            </div>
+            <div class="meta-kv">
+              <span class="kv-key">中文地址</span>
+              <span id="meta-geocoded-address" class="kv-val">尚未反查</span>
+            </div>
+          </div>
+
+          <div class="gps-actions">
+            <button id="btn-get-gps" type="button" class="btn btn-outline">📍 抓目前定位</button>
+            <button id="btn-geocode" type="button" class="btn btn-outline">↻ 反查中文地址</button>
+          </div>
+        </section>
+
+        <!-- Archived Summary Notice -->
+        <div id="archived-meta-box" class="archived-meta-box hidden">
+          <span id="archived-folder-name">資料夾：-</span>
+          <span id="archived-crm-slot">CRM 狀態：尚未匯入</span>
+        </div>
+      </main>
+
+      <!-- Bottom Sticky Action Bar: Active Mode -->
+      <footer id="footer-active" class="bottom-bar">
+        <button id="btn-abandon-mission" type="button" class="btn btn-bar-danger">放棄</button>
+        <button id="btn-finish-pending" type="button" class="btn btn-bar-warn">先存待補查</button>
+        <button id="btn-finish-archive" type="button" class="btn btn-bar-primary">結束並歸檔</button>
+      </footer>
+
+      <!-- Bottom Sticky Action Bar: Archived Mode -->
+      <footer id="footer-archived" class="bottom-bar bottom-bar-4 hidden">
+        <a id="btn-call-phone" href="#" class="btn btn-bar-util">
+          <span>📞 撥號</span>
+        </a>
+        <a id="btn-open-map" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-bar-util">
+          <span>🗺 地圖</span>
+        </a>
+        <button id="btn-mark-ready" type="button" class="btn btn-bar-primary">標記可開發</button>
+        <button id="btn-delete-mission" type="button" class="btn btn-bar-danger">刪除</button>
+      </footer>
+    </section>
+
+    <!-- ==================== MODALS ==================== -->
+
+    <!-- Intersection Helper Modal -->
+    <div id="modal-intersection" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="intersection-title">
+      <div class="modal-sheet">
+        <div class="modal-head">
+          <h3 id="intersection-title">快捷輸入路口</h3>
+          <button type="button" class="icon-btn" data-close-modal="modal-intersection" aria-label="關閉">✕</button>
+        </div>
+        <div class="modal-body">
+          <p class="helper-note">適合沒有明顯門牌的空地、轉角看板，自動組成「XX路 × XX路 路口」。</p>
+          <div class="intersection-inputs">
+            <input id="input-road-a" type="text" placeholder="例：中正路二段" />
+            <span class="cross-symbol">×</span>
+            <input id="input-road-b" type="text" placeholder="例：民生路" />
+          </div>
+          <div class="intersection-preview">
+            預覽：<strong id="intersection-preview-text">請輸入兩條路名</strong>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-outline" data-close-modal="modal-intersection">取消</button>
+          <button id="btn-apply-intersection" type="button" class="btn btn-primary">套用路口</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Photo Lightbox Modal -->
+    <div id="modal-lightbox" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="照片放大檢視">
+      <div class="lightbox-sheet">
+        <div class="lightbox-head">
+          <div>
+            <strong id="lightbox-role-title">看板</strong>
+            <span id="lightbox-meta" class="lightbox-meta"></span>
+          </div>
+          <button type="button" class="icon-btn icon-btn-light" data-close-modal="modal-lightbox" aria-label="關閉">✕</button>
+        </div>
+        <div class="lightbox-img-wrap">
+          <img id="lightbox-img" src="" alt="任務照片預覽" />
+        </div>
+        <div id="lightbox-controls" class="lightbox-foot">
+          <div class="role-edit-row">
+            <label for="select-photo-role">角色標籤：</label>
+            <select id="select-photo-role">
+              <option value="看板">看板</option>
+              <option value="門牌">門牌</option>
+              <option value="外觀">外觀</option>
+              <option value="信箱">信箱</option>
+              <option value="公告">公告</option>
+              <option value="截圖">截圖</option>
+            </select>
+          </div>
+          <button id="btn-delete-photo" type="button" class="btn btn-sm btn-danger">刪除此張</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Settings Modal -->
+    <div id="modal-settings" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div class="modal-sheet modal-sheet-tall">
+        <div class="modal-head">
+          <h3 id="settings-title">系統與後端設定</h3>
+          <button type="button" class="icon-btn" data-close-modal="modal-settings" aria-label="關閉">✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="notice-card">
+            <strong>安全設計</strong>：Gemini API Key 僅存於 Google Apps Script「指令碼屬性」，前端只保存 Web App URL 與 <code>SECRET_TOKEN</code>（於本機瀏覽器）。
+          </div>
+
+          <div class="field-group">
+            <label for="set-gas-url" class="field-label">GAS Web App URL</label>
+            <input id="set-gas-url" type="url" placeholder="https://script.google.com/macros/s/....../exec" autocomplete="off" />
+          </div>
+
+          <div class="field-group">
+            <label for="set-token" class="field-label">SECRET_TOKEN</label>
+            <input id="set-token" type="password" placeholder="請輸入與 GAS 指令碼屬性相同的 Token" autocomplete="off" />
+          </div>
+
+          <div class="toggle-row">
+            <div>
+              <strong>展示模式（Demo Mode）</strong>
+              <p class="helper-note">未填寫 GAS URL 時自動啟用，可先在本機體驗拍照壓縮、AI 模擬辨識與 3 燈號提醒。</p>
+            </div>
+            <label class="switch">
+              <input id="set-demo-mode" type="checkbox" />
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <div class="settings-test-row">
+            <button id="btn-test-gas" type="button" class="btn btn-outline btn-block">測試連線與硬碟資料夾</button>
+            <p id="settings-test-result" class="test-result hidden"></p>
+          </div>
+
+          <hr class="divider" />
+          <div class="settings-danger-zone">
+            <span class="muted-meta">目前版本：v1.0.0-beta（獨立前端 PWA）</span>
+            <button id="btn-reset-demo" type="button" class="text-btn danger-text">重設本機展示資料</button>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-outline" data-close-modal="modal-settings">關閉</button>
+          <button id="btn-save-settings" type="button" class="btn btn-primary">儲存設定</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Busy Overlay -->
+    <div id="busy-overlay" class="busy-overlay hidden" aria-live="polite">
+      <div class="busy-card">
+        <div class="spinner"></div>
+        <strong id="busy-title">處理中...</strong>
+        <p id="busy-desc">請稍候</p>
+      </div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
