@@ -708,7 +708,7 @@ function handleArchiveMission_(body, cfg) {
 
     var seq = data.nextSeq || (data.missions.length + 1);
     data.nextSeq = seq + 1;
-    var seqStr = ('000' + seq).slice(-3);
+    var seqStr = seq < 1000 ? ('000' + seq).slice(-3) : String(seq);
     var missionId = 'M' + seqStr;
 
     // 依台灣時區建立階層：C.C.LIN_外勤隨手拍 / 外勤資料 / {YYYY} / {MM} / {DD} / {YYYYMMDD}{流水編號}：{主題}
