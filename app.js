@@ -1,6 +1,6 @@
 /* =========================================================
-   cclin-field-scout (外勤隨手拍) v1.0.8
-   純前端 PWA 核心邏輯（極速秒開秒退・雙軌縮圖・滾動 10 筆快取）
+   cclin-field-scout (外勤隨手拍) v1.0.9
+   純前端 PWA 核心邏輯（秒開秒退・雙軌縮圖・預載分頁 7+3・簡易密碼鎖）
    ========================================================= */
 
 (() => {
@@ -9,6 +9,13 @@
   const SETTINGS_KEY = 'cclin_fs_settings_v1';
   const RECENT10_KEY = 'cclin_fs_recent10_v1';
   const RECENT_LIMIT = 10;
+  const PAGE_SIZE = 7;               // 每頁顯示 7 筆
+  const LOOKAHEAD = 3;               // 預載下一頁前 3 筆
+  const FETCH_CHUNK = 7;             // 往後翻頁時每次向雲端補 7 筆
+  // 簡易密碼鎖（僅防誤開；真正保護雲端資料仍靠 GAS SECRET_TOKEN）。空字串＝停用
+  const SCOUT_GATE_SHA256 = 'a10e2e90726d2a32bec26c70e04dabc5c91c3d6cbe34430aea1580c2b0100906';
+  const GATE_TRUSTED_KEY = 'cclin_scout_device_trusted';
+  const GATE_SESSION_KEY = 'cclin_scout_session_unlocked';
   const DB_NAME = 'cclin_field_scout_db';
   const DB_VERSION = 1;
   const MAX_EDGE = 1024;
@@ -36,6 +43,10 @@
     isLoadingList: false, // True while actively loading missions
     isSyncingBg: false,   // True while background-syncing with existing cache
     visibleLimit: RECENT_LIMIT,
+    page: 0,              // 目前頁碼（0 起算，每頁 7 筆）
+    total: 0,             // 雲端總筆數（來自 listMissionsPage）
+    isFetchingMore: false,
+    fullRequested: false, // 搜尋時是否已拉過完整索引
     detailDirty: false,   // True only when user modified active detail view
     draft: null,          // Active in-progress mission (stored locally in IndexedDB)
     queue: [],            // Pending upload missions for weak-network retry
@@ -632,12 +643,9 @@
     } else if (state.missions.length === 0) {
       $('list-summary-text').textContent = '目前尚無任務';
     } else {
-      const showingCount = q || state.filterStatus !== 'all'
-        ? filtered.length
-        : Math.min(filtered.length, state.visibleLimit);
-      $('list-summary-text').textContent = filtered.length > showingCount
-        ? `顯示最新 ${showingCount}／共 ${filtered.length} 筆`
-        : `共 ${filtered.length} 筆（Google 硬碟同步）`;
+      $('list-summary-text').textContent = (q || state.filterStatus !== 'all')
+        ? `符合 ${filtered.length} 筆`
+        : `共 ${Math.max(state.total || 0, filtered.length)} 筆（Google 硬碟同步）`;
     }
 
     const listEl = $('mission-list');
@@ -680,8 +688,13 @@
 
     // 日常瀏覽先顯示最新 10 筆，搜尋／篩選時查全部已載入紀錄
     const useLimit = !q && state.filterStatus === 'all';
-    const visibleMissions = useLimit ? filtered.slice(0, state.visibleLimit) : filtered;
-    const hasMore = useLimit && filtered.length > state.visibleLimit;
+    const totalCount = Math.max(state.total || 0, filtered.length);
+    const pageCount = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
+    if (state.page > pageCount - 1) state.page = pageCount - 1;
+    if (state.page < 0) state.page = 0;
+    const visibleMissions = useLimit
+      ? filtered.slice(state.page * PAGE_SIZE, state.page * PAGE_SIZE + PAGE_SIZE)
+      : filtered;
 
     const cardsHtml = visibleMissions.map((m) => {
       const statusLabel = STATUS_LABELS[m.status] || m.status || '待處理';
@@ -691,9 +704,9 @@
       const missingHtml = missingCount > 0
         ? `<div class="missing-alert-line">⚠️ ${escapeHtml(m.missingItems[0])}</div>`
         : '';
-      const inlineThumb = m.microThumb || (m.photos && m.photos[0] && (m.photos[0].microThumb || m.photos[0].thumbUrl)) || '';
+      const inlineThumb = m.microThumb || (m.photos && m.photos[0] && (m.photos[0].microThumb || m.photos[0].thumbUrl || driveThumbUrl(m.photos[0]))) || '';
       const thumbInner = inlineThumb
-        ? `<img src="${inlineThumb}" alt="${escapeHtml(m.title)}" /><span class="thumb-count">${photoCount} 張</span>`
+        ? `<img src="${inlineThumb}" alt="${escapeHtml(m.title)}" onerror="this.remove()" /><span class="thumb-count">${photoCount} 張</span>`
         : `<span>${escapeHtml(m.missionId || m.missionCode || '任務')}</span><small>${photoCount} 張</small>`;
 
       return `
@@ -720,18 +733,26 @@
       `;
     }).join('');
 
-    const loadMoreHtml = hasMore
-      ? `<div class="load-more-wrap"><button type="button" id="btn-load-more" class="btn-load-more">載入更多（還有 ${filtered.length - state.visibleLimit} 筆）</button></div>`
+    const missingOnPage = useLimit
+      ? Math.max(0, Math.min(PAGE_SIZE, totalCount - state.page * PAGE_SIZE) - visibleMissions.length)
+      : 0;
+    const pendingHtml = missingOnPage > 0
+      ? `<div class="empty-state" style="padding:14px 0;"><div class="center-spinner" aria-hidden="true"></div><strong>載入下一批…</strong></div>`
+      : '';
+    const pagerHtml = (useLimit && pageCount > 1)
+      ? `<div class="pager-wrap">
+          <button type="button" class="btn btn-outline btn-sm" id="btn-page-prev"${state.page <= 0 ? ' disabled' : ''}>‹ 上一頁</button>
+          <span class="pager-text">第 ${state.page + 1} / ${pageCount} 頁</span>
+          <button type="button" class="btn btn-outline btn-sm" id="btn-page-next"${state.page >= pageCount - 1 ? ' disabled' : ''}>下一頁 ›</button>
+        </div>`
       : '';
 
-    listEl.innerHTML = cardsHtml + loadMoreHtml;
-    const moreBtn = $('btn-load-more');
-    if (moreBtn) {
-      moreBtn.addEventListener('click', () => {
-        state.visibleLimit = filtered.length;
-        renderHome();
-      });
-    }
+    listEl.innerHTML = cardsHtml + pendingHtml + pagerHtml;
+    const prevBtn = $('btn-page-prev');
+    const nextBtn = $('btn-page-next');
+    if (prevBtn) prevBtn.addEventListener('click', () => { state.page = Math.max(0, state.page - 1); renderHome(); window.scrollTo({ top: 0, behavior: 'instant' }); });
+    if (nextBtn) nextBtn.addEventListener('click', () => { state.page += 1; renderHome(); window.scrollTo({ top: 0, behavior: 'instant' }); });
+    if (useLimit) ensureBuffer();
 
     // Hydrate cached thumbnails asynchronously
     filtered.forEach(async (m) => {
@@ -888,6 +909,11 @@
     return '';
   }
 
+  function driveThumbUrl(p) {
+    if (p && p.fileId) return `https://drive.google.com/thumbnail?id=${encodeURIComponent(p.fileId)}&sz=w320`;
+    return '';
+  }
+
   function renderPhotoStrip(m, isDraft) {
     const photos = Array.isArray(m.photos) ? m.photos : [];
     $('photo-count-badge').textContent = `${photos.length} 張`;
@@ -903,12 +929,14 @@
     const roleOptions = ['看板', '門牌', '外觀', '信箱', '公告', '截圖'];
 
     strip.innerHTML = photos.map((p, idx) => {
-      const src = p.microThumb || p.thumbUrl || p.dataUrl || p.base64 || '';
+      // 縮圖備援鏈：單張縮圖 → 任務首張縮圖 → 本機暫存 → Drive 縮圖 → 檔名文字
+      const src = p.microThumb || p.thumbUrl || p.dataUrl || p.base64
+        || (idx === 0 && m.microThumb) || driveThumbUrl(p) || '';
       const driveUrl = getDrivePhotoUrl(p);
       const clarityClass = p.clarity === 'blurry' ? 'dot-blurry' : (p.clarity === 'warn' ? 'dot-warn' : 'dot-clear');
       const role = p.role || '看板';
       const innerImg = src
-        ? `<img src="${src}" alt="${escapeHtml(role)}" loading="lazy" />`
+        ? `<img src="${src}" alt="${escapeHtml(role)}" data-fn="${escapeHtml(p.fileName || role)}" loading="lazy" onerror="var d=document.createElement('div');d.className='photo-thumb-placeholder';d.textContent=this.dataset.fn||'照片';this.replaceWith(d)" />`
         : `<div class="photo-thumb-placeholder">${escapeHtml(p.fileName || role || '已歸檔照片')}</div>`;
 
       const thumbHtml = driveUrl
@@ -1249,6 +1277,7 @@
                 sizeKB: photoObj.sizeKB || 0,
                 mimeType: photoObj.mimeType || 'image/jpeg',
                 capturedAt: photoObj.capturedAt,
+                microThumb: photoObj.microThumb || photoObj.thumbUrl || '',
                 base64: photoObj.base64
               }],
               updates: {
@@ -1363,6 +1392,7 @@
       sizeKB: p.sizeKB || 0,
       mimeType: p.mimeType || 'image/jpeg',
       capturedAt: p.capturedAt || '',
+      microThumb: p.microThumb || p.thumbUrl || '',
       base64: p.base64 || ''
     }));
 
@@ -1414,7 +1444,7 @@
             }
           });
         }
-        state.missions.unshift(res.mission);
+        state.missions.unshift(res.mission); state.total = (state.total || 0) + 1;
         saveRecent10Cache(state.missions);
         await dbSet('kv', 'cachedLiveMissions', state.missions);
         state.draft = null;
@@ -1478,7 +1508,7 @@
           photos: item.photos
         }, 60000);
         if (item.thumbUrl) await dbSet('thumbs', res.mission.id, item.thumbUrl);
-        state.missions.unshift(res.mission);
+        state.missions.unshift(res.mission); state.total = (state.total || 0) + 1;
         okCount++;
       } catch (err) {
         item.lastError = err.message;
@@ -1561,7 +1591,7 @@
       if (isLiveMode()) {
         await callGas('deleteMission', { id: m.id, folderId: m.folderId || '' }, 25000);
       }
-      state.missions = state.missions.filter((x) => x.id !== m.id);
+      state.missions = state.missions.filter((x) => x.id !== m.id); state.total = Math.max(0, (state.total || 1) - 1);
       saveRecent10Cache(state.missions);
       await dbDel('thumbs', m.id);
       await dbSet('kv', 'cachedLiveMissions', state.missions);
@@ -1599,6 +1629,58 @@
     });
   }
 
+  // 向雲端取一段清單（含縮圖）；舊版 GAS 不認得 listMissionsPage 時退回 listMissions
+  async function fetchChunk(offset, limit, timeoutMs) {
+    try {
+      const res = await callGas('listMissionsPage', { offset, limit }, timeoutMs);
+      const missions = Array.isArray(res.missions) ? res.missions : [];
+      return { missions, total: Number(res.total) || (offset + missions.length) };
+    } catch (err) {
+      if (!String((err && err.message) || '').includes('未知的 action')) throw err;
+      const res = await callGas('listMissions', {}, timeoutMs);
+      const all = sortMissionsDesc(Array.isArray(res.missions) ? res.missions : []);
+      return { missions: all.slice(offset, offset + limit), total: all.length, legacyAll: all };
+    }
+  }
+
+  // 預載緩衝：目前頁 7 筆＋下一頁前 3 筆；不足時背景補 7 筆，翻頁立即有資料
+  async function ensureBuffer() {
+    if (!isLiveMode() || state.isFetchingMore || state.isLoadingList) return;
+    const need = Math.min(state.total || 0, (state.page + 1) * PAGE_SIZE + LOOKAHEAD);
+    if (state.missions.length >= need) return;
+    state.isFetchingMore = true;
+    try {
+      const res = await fetchChunk(state.missions.length, Math.max(FETCH_CHUNK, need - state.missions.length), 12000);
+      state.total = res.total;
+      const have = new Set(state.missions.map((x) => x.id));
+      const add = res.missions.filter((x) => !have.has(x.id));
+      if (add.length === 0) { state.total = Math.min(state.total, state.missions.length); }
+      state.missions = sortMissionsDesc(state.missions.concat(add));
+      await dbSet('kv', 'cachedLiveMissions', state.missions);
+    } catch (_) {
+      // 補載失敗：不卡畫面，下次翻頁再試
+    } finally {
+      state.isFetchingMore = false;
+      renderHome();
+    }
+  }
+
+  // 搜尋時才拉完整索引（純文字，快）
+  async function fetchFullIndexForSearch() {
+    if (!isLiveMode() || state.fullRequested || state.missions.length >= (state.total || 0)) return;
+    state.fullRequested = true;
+    try {
+      const res = await callGas('listMissions', {}, 15000);
+      const all = sortMissionsDesc(Array.isArray(res.missions) ? res.missions : []);
+      state.total = all.length;
+      state.missions = mergePreservedMicroThumbs(all, state.missions);
+      await dbSet('kv', 'cachedLiveMissions', state.missions);
+      renderHome();
+    } catch (_) {
+      state.fullRequested = false;
+    }
+  }
+
   async function loadMissions(showFeedback = false) {
     state.loadError = '';
 
@@ -1607,6 +1689,7 @@
     if (state.missions.length === 0 && recent10.length > 0) {
       state.missions = recent10;
     }
+    if (!state.total) state.total = state.missions.length;
     const idbCached = await dbGet('kv', 'cachedLiveMissions');
     if (Array.isArray(idbCached) && idbCached.length > state.missions.length) {
       state.missions = mergePreservedMicroThumbs(idbCached, state.missions);
@@ -1632,10 +1715,14 @@
     if (showFeedback && !hasCache) setBusy(true, '同步 Google 硬碟...', '讀取 _missions_index.json');
 
     try {
-      const res = await callGas('listMissions', {}, 9000);
-      const rawFresh = Array.isArray(res.missions) ? res.missions : [];
-      const sortedFresh = sortMissionsDesc(rawFresh);
-      state.missions = mergePreservedMicroThumbs(sortedFresh, state.missions);
+      const res = await fetchChunk(0, RECENT_LIMIT, 9000);
+      const sortedFresh = sortMissionsDesc(res.missions);
+      state.total = res.total;
+      // 以最新 10 筆為準，保留先前已載入、且仍在雲端的較舊資料（避免翻頁被洗掉）
+      const freshIds = new Set(sortedFresh.map((x) => x.id));
+      const keepOlder = state.missions.filter((x) => !freshIds.has(x.id) && sortedFresh.length > 0
+        && String(x.startedAt || x.archivedAt || '') < String(sortedFresh[sortedFresh.length - 1].startedAt || sortedFresh[sortedFresh.length - 1].archivedAt || ''));
+      state.missions = mergePreservedMicroThumbs(sortedFresh.concat(keepOlder), state.missions);
       state.loadError = '';
       saveRecent10Cache(state.missions);
       await dbSet('kv', 'cachedLiveMissions', state.missions);
@@ -1754,9 +1841,11 @@
       state.searchQuery = e.target.value;
       $('btn-clear-search').classList.toggle('hidden', !state.searchQuery);
       renderHome();
+      if (state.searchQuery.trim()) fetchFullIndexForSearch();
     });
     $('btn-clear-search').addEventListener('click', () => {
       state.searchQuery = '';
+      state.page = 0;
       $('input-search').value = '';
       $('btn-clear-search').classList.add('hidden');
       renderHome();
@@ -2048,10 +2137,149 @@
     window.addEventListener('offline', updateConnectionBadge);
   }
 
+  /* ==================== Password Gate (兩層式簡易密碼鎖) ==================== */
+  function sha256Fallback(str) {
+    const bytes = new TextEncoder().encode(str);
+    const K = [
+      0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+      0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+      0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+      0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+    ];
+    const H = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+    const l = bytes.length;
+    const total = (((l + 9 + 63) >> 6) << 6);
+    const buf = new Uint8Array(total);
+    buf.set(bytes);
+    buf[l] = 0x80;
+    const dv = new DataView(buf.buffer);
+    dv.setUint32(total - 8, Math.floor((l * 8) / 4294967296));
+    dv.setUint32(total - 4, (l * 8) >>> 0);
+    const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+    const w = new Uint32Array(64);
+    for (let off = 0; off < total; off += 64) {
+      for (let i = 0; i < 16; i++) w[i] = dv.getUint32(off + i * 4);
+      for (let i = 16; i < 64; i++) {
+        const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+        const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+      }
+      let [a, b, c, d, e, f, g, h] = H;
+      for (let i = 0; i < 64; i++) {
+        const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+        const ch = (e & f) ^ (~e & g);
+        const t1 = (h + S1 + ch + K[i] + w[i]) >>> 0;
+        const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+        const mj = (a & b) ^ (a & c) ^ (b & c);
+        const t2 = (S0 + mj) >>> 0;
+        h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+      }
+      H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
+      H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0; H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
+    }
+    return H.map((x) => x.toString(16).padStart(8, '0')).join('');
+  }
+
+  async function sha256Hex(str) {
+    try {
+      if (window.crypto && window.crypto.subtle) {
+        const buf = await window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
+        return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+      }
+    } catch (_) {}
+    return sha256Fallback(str);
+  }
+
+  function isGateUnlocked() {
+    if (!SCOUT_GATE_SHA256) return true;
+    try {
+      return localStorage.getItem(GATE_TRUSTED_KEY) === '1' || sessionStorage.getItem(GATE_SESSION_KEY) === '1';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function revealApp() {
+    document.documentElement.classList.remove('scout-locked');
+    const root = $('scout-gate-root');
+    if (root) { root.classList.add('hidden'); root.innerHTML = ''; }
+  }
+
+  // 第 1 層：輸入密碼；第 2 層：是否保存此設備。通過後 resolve。
+  function showGate() {
+    return new Promise((resolve) => {
+      const root = $('scout-gate-root');
+      root.classList.remove('hidden');
+      root.innerHTML = `
+        <form class="gate-card" id="gate-form" autocomplete="off">
+          <h2>外勤隨手拍</h2>
+          <p id="gate-sub">請輸入密碼</p>
+          <div id="gate-step1">
+            <input id="gate-pass" class="gate-input" type="password" placeholder="密碼" autocomplete="new-password" data-lpignore="true" autocapitalize="off" autocorrect="off" spellcheck="false" />
+            <p id="gate-error" class="gate-error"></p>
+            <button type="submit" id="gate-submit" class="gate-btn">解鎖</button>
+          </div>
+          <div id="gate-step2" class="hidden">
+            <label class="gate-check"><input type="checkbox" id="gate-remember" /> 保存此設備（下次免輸入密碼）</label>
+            <button type="submit" id="gate-enter" class="gate-btn">進入</button>
+          </div>
+        </form>`;
+      let step = 1;
+      const pass = $('gate-pass');
+      setTimeout(() => pass.focus(), 50);
+      $('gate-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (step === 1) {
+          const btn = $('gate-submit');
+          btn.disabled = true;
+          const hex = await sha256Hex(pass.value.trim());
+          btn.disabled = false;
+          if (hex !== SCOUT_GATE_SHA256) {
+            $('gate-error').textContent = '密碼不正確';
+            pass.select();
+            return;
+          }
+          step = 2;
+          $('gate-step1').classList.add('hidden');
+          $('gate-step2').classList.remove('hidden');
+          $('gate-sub').textContent = '驗證成功';
+        } else {
+          try {
+            sessionStorage.setItem(GATE_SESSION_KEY, '1');
+            if ($('gate-remember').checked) localStorage.setItem(GATE_TRUSTED_KEY, '1');
+            else localStorage.removeItem(GATE_TRUSTED_KEY);
+          } catch (_) {}
+          revealApp();
+          resolve();
+        }
+      });
+    });
+  }
+
+  function lockCurrentDevice() {
+    try {
+      localStorage.removeItem(GATE_TRUSTED_KEY);
+      sessionStorage.removeItem(GATE_SESSION_KEY);
+    } catch (_) {}
+    window.location.reload();
+  }
+
   /* ==================== Init ==================== */
   async function init() {
     loadSettings();
     bindEvents();
+    const lockBtn = $('btn-lock-device');
+    if (lockBtn) lockBtn.addEventListener('click', lockCurrentDevice);
+
+    if (!isGateUnlocked()) {
+      await showGate();
+    } else {
+      revealApp();
+    }
+    await bootApp();
+  }
+
+  async function bootApp() {
 
     // 秒開：同步載入 localStorage 最新 10 筆快取並立刻渲染
     const instantRecent = loadRecent10Cache();

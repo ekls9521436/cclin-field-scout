@@ -1,5 +1,5 @@
 // =========================================================================
-// C.C.LIN 外勤隨手拍 (cclin-field-scout) v1.0.8 — Google Apps Script 後端 API (Code.gs)
+// C.C.LIN 外勤隨手拍 (cclin-field-scout) v1.0.9 — Google Apps Script 後端 API (Code.gs)
 // 定位：水瓢（拍照 → 壓縮 → gemini-3.5-flash-lite 純 AI 辨識＋三燈號防呆 → 舀進 Google 雲端硬碟）
 // 歸檔階層：C.C.LIN_外勤隨手拍 / 外勤資料 / {YYYY} / {MM} / {DD} / {YYYYMMDD}{流水編號}：{主題} /
 // 總索引檔：C.C.LIN_外勤隨手拍 / _missions_index.json（維持在根目錄，並以 File ID 快取直讀）
@@ -57,7 +57,7 @@ function doGet() {
   return jsonOut_({
     ok: true,
     service: 'C.C.LIN Field Scout API',
-    version: '1.0.8',
+    version: '1.0.9',
     geminiModel: cfg.geminiModel,
     geminiConfigured: Boolean(cfg.geminiApiKey)
   });
@@ -94,6 +94,9 @@ function doPost(e) {
         return jsonOut_(handleReverseGeocode_(body));
       case 'listMissions':
         return jsonOut_(handleListMissions_(cfg));
+      case 'listMissionsPage':
+      case 'listPreload':
+        return jsonOut_(handleListMissionsPage_(body, cfg));
       case 'archiveMission':
         return jsonOut_(handleArchiveMission_(body, cfg));
       case 'updateMission':
@@ -155,7 +158,7 @@ function getOrCreateIndexFile_(rootFolder) {
     return existing;
   }
   var initial = {
-    schemaVersion: '1.0.8',
+    schemaVersion: '1.0.9',
     updatedAt: new Date().toISOString(),
     nextSeq: 1,
     missions: []
@@ -177,7 +180,7 @@ function readIndex_(rootFolder) {
     return { file: file, data: data };
   } catch (e) {
     var fallback = {
-      schemaVersion: '1.0.8',
+      schemaVersion: '1.0.9',
       updatedAt: new Date().toISOString(),
       nextSeq: 1,
       missions: []
@@ -187,7 +190,7 @@ function readIndex_(rootFolder) {
 }
 
 function writeIndex_(file, data) {
-  data.schemaVersion = '1.0.8';
+  data.schemaVersion = '1.0.9';
   data.updatedAt = new Date().toISOString();
   file.setContent(JSON.stringify(data, null, 2));
 }
@@ -367,7 +370,7 @@ function handlePing_(cfg) {
   return {
     ok: true,
     service: 'C.C.LIN Field Scout API',
-    version: '1.0.8',
+    version: '1.0.9',
     rootFolderName: root.getName(),
     folderId: root.getId(),
     rootFolderUrl: root.getUrl(),
@@ -576,6 +579,99 @@ function handleAnalyzePhoto_(body, cfg) {
   return { ok: true, model: cfg.geminiModel, result: r };
 }
 
+/* =========================
+ * 極小縮圖庫（_thumbs.json：fileId → microThumb dataURL；索引檔仍保持純文字）
+ * ========================= */
+var THUMBS_FILE_NAME = '_thumbs.json';
+var THUMBS_FILE_ID_PROP = 'THUMBS_FILE_ID';
+
+function getThumbsFile_(rootFolder, createIfMissing) {
+  var props = PropertiesService.getScriptProperties();
+  var cachedId = String(props.getProperty(THUMBS_FILE_ID_PROP) || '').trim();
+  if (cachedId) {
+    try {
+      var cf = DriveApp.getFileById(cachedId);
+      if (cf && !cf.isTrashed()) return cf;
+    } catch (e) {}
+  }
+  var existing = findFile_(rootFolder, THUMBS_FILE_NAME);
+  if (!existing && createIfMissing) {
+    existing = rootFolder.createFile(THUMBS_FILE_NAME, '{}', MimeType.PLAIN_TEXT);
+  }
+  if (existing) {
+    try { props.setProperty(THUMBS_FILE_ID_PROP, existing.getId()); } catch (e) {}
+  }
+  return existing || null;
+}
+
+function readThumbs_(rootFolder) {
+  try {
+    var f = getThumbsFile_(rootFolder, false);
+    if (!f) return {};
+    var obj = JSON.parse(f.getBlob().getDataAsString('UTF-8'));
+    return (obj && typeof obj === 'object') ? obj : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function writeThumbs_(rootFolder, map) {
+  var f = getThumbsFile_(rootFolder, true);
+  if (f) f.setContent(JSON.stringify(map));
+}
+
+// 只接受 data:image 且小於約 12KB 的縮圖，避免意外塞入大圖
+function mergeThumbs_(root, addMap, removeIds) {
+  try {
+    var hasAdd = addMap && Object.keys(addMap).length > 0;
+    var hasRem = removeIds && removeIds.length > 0;
+    if (!hasAdd && !hasRem) return;
+    var map = readThumbs_(root);
+    if (hasAdd) Object.keys(addMap).forEach(function (k) { map[k] = addMap[k]; });
+    if (hasRem) removeIds.forEach(function (k) { delete map[k]; });
+    writeThumbs_(root, map);
+  } catch (e) {}
+}
+
+function cleanMicroThumb_(v) {
+  var s = String(v || '');
+  if (s.indexOf('data:image/') !== 0) return '';
+  if (s.length > 16000) return '';
+  return s;
+}
+
+function handleListMissionsPage_(body, cfg) {
+  var root = getOrCreateRootFolder_(cfg.rootFolderName);
+  var indexObj = readIndex_(root);
+  var all = indexObj.data.missions.slice().sort(function (a, b) {
+    return String(b.startedAt || b.archivedAt || b.date || '').localeCompare(String(a.startedAt || a.archivedAt || a.date || ''));
+  });
+  var offset = Math.max(0, parseInt(body.offset, 10) || 0);
+  var limit = Math.min(30, Math.max(1, parseInt(body.limit, 10) || 10));
+  var slice = all.slice(offset, offset + limit);
+  var thumbs = readThumbs_(root);
+  var out = slice.map(function (m) {
+    var copy = JSON.parse(JSON.stringify(m));
+    var photos = Array.isArray(copy.photos) ? copy.photos : [];
+    photos.forEach(function (p) {
+      if (p && p.fileId && thumbs[p.fileId]) p.microThumb = thumbs[p.fileId];
+    });
+    if (photos.length && photos[0].microThumb) copy.microThumb = photos[0].microThumb;
+    return copy;
+  });
+  return {
+    ok: true,
+    schemaVersion: indexObj.data.schemaVersion || '1.0.0',
+    updatedAt: indexObj.data.updatedAt,
+    rootFolderUrl: root.getUrl(),
+    offset: offset,
+    limit: limit,
+    total: all.length,
+    hasMore: offset + slice.length < all.length,
+    missions: out
+  };
+}
+
 function handleListMissions_(cfg) {
   var root = getOrCreateRootFolder_(cfg.rootFolderName);
   var indexObj = readIndex_(root);
@@ -632,6 +728,7 @@ function handleArchiveMission_(body, cfg) {
 
     // 儲存每張壓縮照片，嚴禁將 Base64 寫入 _missions_index.json
     var savedPhotos = [];
+    var newThumbs = {};
     for (var pIdx = 0; pIdx < photos.length; pIdx++) {
       var p = photos[pIdx];
       var b64 = String(p.base64 || '');
@@ -659,6 +756,8 @@ function handleArchiveMission_(body, cfg) {
         sizeKB: p.sizeKB || Math.round(decoded.length / 1024),
         capturedAt: p.capturedAt || ''
       });
+      var mt = cleanMicroThumb_(p.microThumb);
+      if (mt) newThumbs[fid] = mt;
     }
 
     var archivedAt = new Date().toISOString();
@@ -714,6 +813,7 @@ function handleArchiveMission_(body, cfg) {
 
     data.missions.unshift(cleanRecord);
     writeIndex_(indexObj.file, data);
+    mergeThumbs_(root, newThumbs, null);
 
     return { ok: true, mission: cleanRecord };
   } finally {
@@ -821,6 +921,7 @@ function handleAddPhotosToMission_(body, cfg) {
     var subFolder = DriveApp.getFolderById(found.folderId);
     if (!Array.isArray(found.photos)) found.photos = [];
     var added = [];
+    var newThumbs = {};
 
     for (var pIdx = 0; pIdx < newPhotos.length; pIdx++) {
       var p = newPhotos[pIdx];
@@ -852,6 +953,8 @@ function handleAddPhotosToMission_(body, cfg) {
       };
       found.photos.push(meta);
       added.push(meta);
+      var mt2 = cleanMicroThumb_(p.microThumb);
+      if (mt2) newThumbs[fid] = mt2;
     }
 
     found.photoCount = found.photos.length;
@@ -888,6 +991,7 @@ function handleAddPhotosToMission_(body, cfg) {
     }
 
     writeIndex_(indexObj.file, data);
+    mergeThumbs_(root, newThumbs, null);
     return { ok: true, added: added, mission: found };
   } finally {
     lock.releaseLock();
@@ -906,9 +1010,11 @@ function handleDeleteMission_(body, cfg) {
     var indexObj = readIndex_(root);
     var data = indexObj.data;
     var targetFolderId = folderId;
+    var removeIds = [];
 
     data.missions = data.missions.filter(function (m) {
       if (m.id === id || m.missionId === id) {
+        (m.photos || []).forEach(function (ph) { if (ph && ph.fileId) removeIds.push(ph.fileId); });
         if (!targetFolderId && m.folderId) targetFolderId = m.folderId;
         return false;
       }
@@ -922,6 +1028,7 @@ function handleDeleteMission_(body, cfg) {
     }
 
     writeIndex_(indexObj.file, data);
+    mergeThumbs_(root, null, removeIds);
     return { ok: true, deletedId: id };
   } finally {
     lock.releaseLock();

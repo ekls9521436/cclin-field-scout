@@ -16,6 +16,16 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./styles.css" />
+  <script>
+    /* 零閃現預鎖：未通過驗證時，主畫面渲染前先隱藏 */
+    (function () {
+      try {
+        var trusted = window.localStorage && window.localStorage.getItem('cclin_scout_device_trusted') === '1';
+        var unlocked = window.sessionStorage && window.sessionStorage.getItem('cclin_scout_session_unlocked') === '1';
+        if (!trusted && !unlocked) document.documentElement.classList.add('scout-locked');
+      } catch (_) {}
+    })();
+  </script>
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -31,7 +41,7 @@
           <img src="./icons/icon-192.png" alt="外勤隨手拍" class="brand-logo" />
           <div class="brand-text">
             <h1>外勤隨手拍</h1>
-            <span class="brand-sub">C.C.LIN Field Scout <small>v1.0.8</small></span>
+            <span class="brand-sub">C.C.LIN Field Scout <small>v1.0.9</small></span>
           </div>
         </div>
         <div class="topbar-actions">
@@ -428,26 +438,31 @@
 
             <p id="settings-test-result" class="test-result hidden"></p>
 
+            <div class="crm-options-row">
+              <span class="muted-meta">清除驗證（下次需重新輸入密碼）</span>
+              <button id="btn-lock-device" type="button" class="crm-link-btn">🔒 鎖定目前設備</button>
+            </div>
+
             <details id="gas-guide-details" class="guide-details crm-guide-details">
               <summary class="guide-summary crm-guide-summary">
                 <span class="crm-tri" aria-hidden="true">▸</span>
-                <span>GAS設定與v1.0.8教學</span>
+                <span>GAS設定與v1.0.9教學</span>
               </summary>
               <div class="guide-body crm-guide-body">
                 <div class="crm-yellow-note">
-                  <strong>v1.0.8 說明</strong>：<code>GEMINI_API_KEY</code> 請填在 GAS「指令碼屬性」，不會寫入腳本。已部署過者貼上新版並選「建立新版本」即可，網址不變。
+                  <strong>v1.0.9 說明</strong>：<code>GEMINI_API_KEY</code> 請填在 GAS「指令碼屬性」，不會寫入腳本。已部署過者貼上新版並選「建立新版本」即可，網址不變。
                 </div>
                 <div class="guide-steps crm-guide-steps">
                   <ol>
                     <li>打開 <a href="https://script.google.com/" target="_blank" rel="noopener noreferrer">script.google.com</a> → 點「新專案」（獨立專案，勿覆蓋 CRM）。</li>
                     <li>左側齒輪「專案設定 → 指令碼屬性」新增 <code>GEMINI_API_KEY</code>。</li>
-                    <li>清空 <code>Code.gs</code>，按下方「<strong>📋 一鍵複製 GAS 腳本 v1.0.8</strong>」貼上並按 Ctrl+S 存檔（已自動帶入密鑰）。</li>
+                    <li>清空 <code>Code.gs</code>，按下方「<strong>📋 一鍵複製 GAS 腳本 v1.0.9</strong>」貼上並按 Ctrl+S 存檔（已自動帶入密鑰）。</li>
                     <li>右上「<strong>部署 → 管理部署作業 → 點鉛筆編輯 → 版本選「建立新版本」→ 部署</strong>」（初次選「新增部署作業 → 網頁應用程式 → 執行身分：我／所有人」）。</li>
                     <li>回到上方按「<strong>儲存執行</strong>」，顯示已連線即可使用！</li>
                   </ol>
                 </div>
                 <button id="btn-copy-gas" type="button" class="btn btn-primary crm-copy-pill">
-                  📋 一鍵複製 GAS 腳本 v1.0.8（自動帶入密鑰）
+                  📋 一鍵複製 GAS 腳本 v1.0.9（自動帶入密鑰）
                 </button>
                 <pre id="gas-code-preview" class="code-preview crm-code-preview"></pre>
               </div>
@@ -455,7 +470,7 @@
           </div>
 
           <div class="crm-footer-meta">
-            <span class="muted-meta">v1.0.8</span>
+            <span class="muted-meta">v1.0.9</span>
           </div>
         </div>
       </div>
@@ -473,6 +488,8 @@
     <!-- Toast Notification -->
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
   </div>
+
+  <div id="scout-gate-root" class="hidden"></div>
 
   <script src="./gas-template.js"></script>
   <script src="./app.js"></script>
