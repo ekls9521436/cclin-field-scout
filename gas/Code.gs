@@ -1,8 +1,8 @@
 // =========================================================================
-// C.C.LIN 外勤隨手拍 (cclin-field-scout) v1.0.7 — Google Apps Script 後端 API (Code.gs)
+// C.C.LIN 外勤隨手拍 (cclin-field-scout) v1.0.8 — Google Apps Script 後端 API (Code.gs)
 // 定位：水瓢（拍照 → 壓縮 → gemini-3.5-flash-lite 純 AI 辨識＋三燈號防呆 → 舀進 Google 雲端硬碟）
 // 歸檔階層：C.C.LIN_外勤隨手拍 / 外勤資料 / {YYYY} / {MM} / {DD} / {YYYYMMDD}{流水編號}：{主題} /
-// 總索引檔：C.C.LIN_外勤隨手拍 / _missions_index.json（維持在根目錄，供 C.C.LIN CRM 直接讀取）
+// 總索引檔：C.C.LIN_外勤隨手拍 / _missions_index.json（維持在根目錄，並以 File ID 快取直讀）
 //
 // 1. 指令碼屬性（專案設定 → 指令碼屬性）：新增 GEMINI_API_KEY（金鑰絕不寫死在程式碼！）
 // 2. 初次部署：部署 → 新增部署作業 → 網頁應用程式 → 執行身分：我 ｜ 誰可以存取：所有人
@@ -13,6 +13,8 @@ var SECRET_TOKEN = '__AUTO_INJECTED_TOKEN__';
 var ROOT_FOLDER_NAME = 'C.C.LIN_外勤隨手拍';
 var ARCHIVE_SUBROOT_NAME = '外勤資料';
 var INDEX_FILE_NAME = '_missions_index.json';
+var INDEX_FILE_ID_PROP = 'INDEX_FILE_ID';
+var ROOT_FOLDER_ID_PROP = 'ROOT_FOLDER_ID';
 var GEMINI_MODEL = 'gemini-3.5-flash-lite';
 var TIME_ZONE = 'Asia/Taipei';
 
@@ -55,7 +57,7 @@ function doGet() {
   return jsonOut_({
     ok: true,
     service: 'C.C.LIN Field Scout API',
-    version: '1.0.7',
+    version: '1.0.8',
     geminiModel: cfg.geminiModel,
     geminiConfigured: Boolean(cfg.geminiApiKey)
   });
@@ -121,19 +123,48 @@ function doPost(e) {
  * ========================= */
 
 function getOrCreateRootFolder_(folderName) {
-  return getOrCreateFolder_(null, folderName);
+  var props = PropertiesService.getScriptProperties();
+  var cachedId = String(props.getProperty(ROOT_FOLDER_ID_PROP) || '').trim();
+  if (cachedId) {
+    try {
+      var f = DriveApp.getFolderById(cachedId);
+      if (f && !f.isTrashed()) return f;
+    } catch (e) {}
+  }
+  var folder = getOrCreateFolder_(null, folderName);
+  try {
+    props.setProperty(ROOT_FOLDER_ID_PROP, folder.getId());
+  } catch (e) {}
+  return folder;
 }
 
 function getOrCreateIndexFile_(rootFolder) {
+  var props = PropertiesService.getScriptProperties();
+  var cachedId = String(props.getProperty(INDEX_FILE_ID_PROP) || '').trim();
+  if (cachedId) {
+    try {
+      var cachedFile = DriveApp.getFileById(cachedId);
+      if (cachedFile && !cachedFile.isTrashed()) return cachedFile;
+    } catch (e) {}
+  }
   var existing = findFile_(rootFolder, INDEX_FILE_NAME);
-  if (existing) return existing;
+  if (existing) {
+    try {
+      props.setProperty(INDEX_FILE_ID_PROP, existing.getId());
+    } catch (e) {}
+    return existing;
+  }
   var initial = {
-    schemaVersion: '1.0.0',
+    schemaVersion: '1.0.8',
     updatedAt: new Date().toISOString(),
     nextSeq: 1,
     missions: []
   };
-  return rootFolder.createFile(INDEX_FILE_NAME, JSON.stringify(initial, null, 2), MimeType.PLAIN_TEXT);
+  var created = rootFolder.createFile(INDEX_FILE_NAME, JSON.stringify(initial, null, 2), MimeType.PLAIN_TEXT);
+  try {
+    props.setProperty(INDEX_FILE_ID_PROP, created.getId());
+  } catch (e) {}
+  return created;
 }
 
 function readIndex_(rootFolder) {
@@ -146,7 +177,7 @@ function readIndex_(rootFolder) {
     return { file: file, data: data };
   } catch (e) {
     var fallback = {
-      schemaVersion: '1.0.0',
+      schemaVersion: '1.0.8',
       updatedAt: new Date().toISOString(),
       nextSeq: 1,
       missions: []
@@ -156,7 +187,7 @@ function readIndex_(rootFolder) {
 }
 
 function writeIndex_(file, data) {
-  data.schemaVersion = '1.0.0';
+  data.schemaVersion = '1.0.8';
   data.updatedAt = new Date().toISOString();
   file.setContent(JSON.stringify(data, null, 2));
 }
@@ -336,7 +367,7 @@ function handlePing_(cfg) {
   return {
     ok: true,
     service: 'C.C.LIN Field Scout API',
-    version: '1.0.7',
+    version: '1.0.8',
     rootFolderName: root.getName(),
     folderId: root.getId(),
     rootFolderUrl: root.getUrl(),

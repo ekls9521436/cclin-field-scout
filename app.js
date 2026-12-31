@@ -1,16 +1,20 @@
 /* =========================================================
-   cclin-field-scout (外勤隨手拍) v1.0.0-beta
-   純前端 PWA 核心邏輯
+   cclin-field-scout (外勤隨手拍) v1.0.8
+   純前端 PWA 核心邏輯（極速秒開秒退・雙軌縮圖・滾動 10 筆快取）
    ========================================================= */
 
 (() => {
   'use strict';
 
   const SETTINGS_KEY = 'cclin_fs_settings_v1';
+  const RECENT10_KEY = 'cclin_fs_recent10_v1';
+  const RECENT_LIMIT = 10;
   const DB_NAME = 'cclin_field_scout_db';
   const DB_VERSION = 1;
   const MAX_EDGE = 1024;
   const JPEG_QUALITY = 0.74;
+  const MICRO_THUMB_EDGE = 120;      // 極小輪廓縮圖：100～140px
+  const MICRO_THUMB_QUALITY = 0.42;  // 目標單張約 2～5 KB
 
   const STATUS_LABELS = {
     '待處理': '待處理',
@@ -27,9 +31,12 @@
       gasUrl: '',
       token: ''
     },
-    missions: [],         // Archived missions from Google Drive _missions_index.json / local cache
+    missions: [],         // Full loaded missions (Cloud Drive index or cache)
     loadError: '',        // Last sync error or timeout message
     isLoadingList: false, // True while actively loading missions
+    isSyncingBg: false,   // True while background-syncing with existing cache
+    visibleLimit: RECENT_LIMIT,
+    detailDirty: false,   // True only when user modified active detail view
     draft: null,          // Active in-progress mission (stored locally in IndexedDB)
     queue: [],            // Pending upload missions for weak-network retry
     activeMission: null,  // Currently viewed mission in detail page
@@ -153,6 +160,113 @@
     updateConnectionBadge();
   }
 
+  /* ==================== Rolling Latest-10 localStorage Cache ==================== */
+  function sortMissionsDesc(list) {
+    return (Array.isArray(list) ? list.slice() : []).sort((a, b) => {
+      const ta = String(a.startedAt || a.archivedAt || a.date || '');
+      const tb = String(b.startedAt || b.archivedAt || b.date || '');
+      if (tb !== ta) return tb.localeCompare(ta);
+      return String(b.missionId || b.missionCode || b.id || '').localeCompare(String(a.missionId || a.missionCode || a.id || ''));
+    });
+  }
+
+  function compactMissionForRecentCache(m) {
+    const photos = Array.isArray(m.photos)
+      ? m.photos.map((p) => {
+          const tiny = (p.microThumb && p.microThumb.length < 14000)
+            ? p.microThumb
+            : (p.thumbUrl && p.thumbUrl.length < 14000 ? p.thumbUrl : '');
+          return {
+            index: p.index,
+            fileId: p.fileId || '',
+            fileName: p.fileName || '',
+            fileUrl: p.fileUrl || '',
+            thumbnailUrl: p.thumbnailUrl || '',
+            role: p.role || '看板',
+            clarity: p.clarity || 'clear',
+            clarityNote: p.clarityNote || '',
+            sizeKB: p.sizeKB || 0,
+            capturedAt: p.capturedAt || '',
+            microThumb: tiny
+          };
+        })
+      : [];
+    const firstTiny = (m.microThumb && m.microThumb.length < 14000)
+      ? m.microThumb
+      : ((photos[0] && photos[0].microThumb) || '');
+    return {
+      id: m.id,
+      missionId: m.missionId || m.missionCode || '',
+      missionCode: m.missionCode || m.missionId || '',
+      date: m.date || '',
+      title: m.title || '',
+      type: m.type || m.sourceType || '',
+      sourceType: m.sourceType || m.type || '',
+      brand: m.brand || '',
+      contact: m.contact || '',
+      phone: m.phone || '',
+      rawText: m.rawText || '',
+      road: m.road || m.roadName || '',
+      roadName: m.roadName || m.road || '',
+      addressOrIntersection: m.addressOrIntersection || m.locationClue || '',
+      locationClue: m.locationClue || m.addressOrIntersection || '',
+      geocodedAddress: m.geocodedAddress || '',
+      note: m.note || m.fieldNote || '',
+      fieldNote: m.fieldNote || m.note || '',
+      sceneSignals: Array.isArray(m.sceneSignals) ? m.sceneSignals : [],
+      agentAngle: m.agentAngle || '',
+      nextCheck: m.nextCheck || '',
+      gps: m.gps || null,
+      startedAt: m.startedAt || '',
+      endedAt: m.endedAt || '',
+      archivedAt: m.archivedAt || '',
+      status: m.status || '待處理',
+      checks: m.checks || { clarityOk: false, locationOk: false, contextOk: false },
+      missingItems: Array.isArray(m.missingItems) ? m.missingItems : [],
+      folderName: m.folderName || '',
+      folderId: m.folderId || '',
+      folderUrl: m.folderUrl || '',
+      summaryFileId: m.summaryFileId || '',
+      summaryFileUrl: m.summaryFileUrl || '',
+      photoCount: m.photoCount || photos.length,
+      photos,
+      microThumb: firstTiny,
+      crmImportedAt: m.crmImportedAt || '',
+      crmRefId: m.crmRefId || ''
+    };
+  }
+
+  function loadRecent10Cache() {
+    try {
+      const raw = localStorage.getItem(RECENT10_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function saveRecent10Cache(missions) {
+    try {
+      const sorted = sortMissionsDesc(missions).slice(0, RECENT_LIMIT);
+      const compact = sorted.map(compactMissionForRecentCache);
+      localStorage.setItem(RECENT10_KEY, JSON.stringify(compact));
+    } catch (_) {
+      // 若極端狀況觸及 localStorage 配額，改存純文字版本
+      try {
+        const sorted = sortMissionsDesc(missions).slice(0, RECENT_LIMIT);
+        const textOnly = sorted.map((m) => {
+          const c = compactMissionForRecentCache(m);
+          c.microThumb = '';
+          c.photos = c.photos.map((p) => ({ ...p, microThumb: '' }));
+          return c;
+        });
+        localStorage.setItem(RECENT10_KEY, JSON.stringify(textOnly));
+      } catch (__) {}
+    }
+  }
+
   function isLiveMode() {
     return Boolean(state.settings.gasUrl);
   }
@@ -261,23 +375,26 @@
           const base64Bytes = Math.round((dataUrl.length - dataUrl.indexOf(',') - 1) * 0.75);
           const sizeKB = Math.max(1, Math.round(base64Bytes / 1024));
 
-          // 產生列表縮圖 (240px)
-          const tMax = 240;
+          // 軌道 (b)：極小輪廓縮圖（最長邊 120px、JPEG 42%，目標約 2～5 KB）
           let tw = w, th = h;
-          if (Math.max(tw, th) > tMax) {
-            const tr = tMax / Math.max(tw, th);
-            tw = Math.round(tw * tr);
-            th = Math.round(th * tr);
+          if (Math.max(tw, th) > MICRO_THUMB_EDGE) {
+            const tr = MICRO_THUMB_EDGE / Math.max(tw, th);
+            tw = Math.max(1, Math.round(tw * tr));
+            th = Math.max(1, Math.round(th * tr));
           }
           const tCanvas = document.createElement('canvas');
           tCanvas.width = tw;
           tCanvas.height = th;
           tCanvas.getContext('2d').drawImage(canvas, 0, 0, tw, th);
-          const thumbUrl = tCanvas.toDataURL('image/jpeg', 0.65);
+          const microThumb = tCanvas.toDataURL('image/jpeg', MICRO_THUMB_QUALITY);
+          const thumbBytes = Math.round((microThumb.length - microThumb.indexOf(',') - 1) * 0.75);
+          const thumbSizeKB = Math.max(1, Math.round(thumbBytes / 1024));
 
           resolve({
             base64: dataUrl,
-            thumbUrl,
+            thumbUrl: microThumb,
+            microThumb,
+            thumbSizeKB,
             mimeType: 'image/jpeg',
             width: w,
             height: h,
@@ -497,17 +614,30 @@
       return hay.includes(q);
     });
 
+    // 頂部狀態列小型旋轉圖示（有快取、背景同步中）
+    const syncPill = $('sync-pill');
+    if (syncPill) {
+      syncPill.classList.toggle('hidden', !state.isSyncingBg);
+    }
+
     $('count-all').textContent = String(state.missions.length);
     if (!isLiveMode()) {
       $('list-summary-text').textContent = '未設定雲端';
-    } else if (state.isLoadingList) {
-      $('list-summary-text').textContent = '同步 Google 硬碟中...';
+    } else if (state.isLoadingList && state.missions.length === 0) {
+      $('list-summary-text').textContent = '載入最新任務中…';
     } else if (state.loadError) {
-      $('list-summary-text').textContent = `載入失敗（快取 ${filtered.length} 筆）`;
+      $('list-summary-text').textContent = state.missions.length > 0
+        ? `同步失敗（顯示快取 ${filtered.length} 筆）`
+        : '載入失敗';
     } else if (state.missions.length === 0) {
       $('list-summary-text').textContent = '目前尚無任務';
     } else {
-      $('list-summary-text').textContent = `共 ${filtered.length} 筆（Google 硬碟同步）`;
+      const showingCount = q || state.filterStatus !== 'all'
+        ? filtered.length
+        : Math.min(filtered.length, state.visibleLimit);
+      $('list-summary-text').textContent = filtered.length > showingCount
+        ? `顯示最新 ${showingCount}／共 ${filtered.length} 筆`
+        : `共 ${filtered.length} 筆（Google 硬碟同步）`;
     }
 
     const listEl = $('mission-list');
@@ -524,7 +654,7 @@
           <div class="empty-state">
             <strong>讀取雲端清單失敗</strong>
             <div>${escapeHtml(state.loadError)}</div>
-            <button type="button" class="btn btn-outline btn-sm" id="btn-empty-retry" style="margin-top:12px;">↻ 重新整理</button>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-empty-retry" style="margin-top:12px;">↻ 重試</button>
           </div>
         `;
         const retryBtn = $('btn-empty-retry');
@@ -532,7 +662,8 @@
       } else if (state.isLoadingList) {
         listEl.innerHTML = `
           <div class="empty-state">
-            <strong>正在讀取 Google 硬碟清單...</strong>
+            <div class="center-spinner" aria-hidden="true"></div>
+            <strong>載入最新任務中…</strong>
           </div>
         `;
       } else {
@@ -547,25 +678,33 @@
       return;
     }
 
-    listEl.innerHTML = filtered.map((m) => {
-      const statusLabel = STATUS_LABELS[m.status] || m.status || '待查證';
+    // 日常瀏覽先顯示最新 10 筆，搜尋／篩選時查全部已載入紀錄
+    const useLimit = !q && state.filterStatus === 'all';
+    const visibleMissions = useLimit ? filtered.slice(0, state.visibleLimit) : filtered;
+    const hasMore = useLimit && filtered.length > state.visibleLimit;
+
+    const cardsHtml = visibleMissions.map((m) => {
+      const statusLabel = STATUS_LABELS[m.status] || m.status || '待處理';
       const missingCount = Array.isArray(m.missingItems) ? m.missingItems.length : 0;
       const photoCount = m.photoCount || (m.photos ? m.photos.length : 0);
       const timeStr = formatTimeCompact(m.startedAt || m.archivedAt);
       const missingHtml = missingCount > 0
         ? `<div class="missing-alert-line">⚠️ ${escapeHtml(m.missingItems[0])}</div>`
         : '';
+      const inlineThumb = m.microThumb || (m.photos && m.photos[0] && (m.photos[0].microThumb || m.photos[0].thumbUrl)) || '';
+      const thumbInner = inlineThumb
+        ? `<img src="${inlineThumb}" alt="${escapeHtml(m.title)}" /><span class="thumb-count">${photoCount} 張</span>`
+        : `<span>${escapeHtml(m.missionId || m.missionCode || '任務')}</span><small>${photoCount} 張</small>`;
 
       return `
         <button type="button" class="mission-card" data-open-mission="${escapeHtml(m.id)}">
           <div class="mission-thumb" data-thumb-id="${escapeHtml(m.id)}">
-            <span>${escapeHtml(m.missionCode || '任務')}</span>
-            <small>${photoCount} 張</small>
+            ${thumbInner}
           </div>
           <div class="mission-card-body">
             <div class="mission-card-top">
-              <h3 class="mission-card-title">${escapeHtml(m.title || m.roadName || '未命名任務')}</h3>
-              <span class="status-tag tag-${escapeHtml(m.status || 'verifying')}">${escapeHtml(statusLabel)}</span>
+              <h3 class="mission-card-title">${escapeHtml(m.title || m.roadName || m.road || '未命名任務')}</h3>
+              <span class="status-tag tag-${escapeHtml(m.status || '待處理')}">${escapeHtml(statusLabel)}</span>
             </div>
             <div class="mission-card-meta">
               ${m.brand ? `<span class="brand-pill">${escapeHtml(m.brand)}</span>` : ''}
@@ -573,13 +712,26 @@
             </div>
             ${missingHtml}
             <div class="mission-card-foot">
-              <span>${escapeHtml(m.roadName || m.locationClue || '尚未記路名')}</span>
+              <span>${escapeHtml(m.roadName || m.road || m.locationClue || m.addressOrIntersection || '尚未記路名')}</span>
               <span>${escapeHtml(timeStr)}</span>
             </div>
           </div>
         </button>
       `;
     }).join('');
+
+    const loadMoreHtml = hasMore
+      ? `<div class="load-more-wrap"><button type="button" id="btn-load-more" class="btn-load-more">載入更多（還有 ${filtered.length - state.visibleLimit} 筆）</button></div>`
+      : '';
+
+    listEl.innerHTML = cardsHtml + loadMoreHtml;
+    const moreBtn = $('btn-load-more');
+    if (moreBtn) {
+      moreBtn.addEventListener('click', () => {
+        state.visibleLimit = filtered.length;
+        renderHome();
+      });
+    }
 
     // Hydrate cached thumbnails asynchronously
     filtered.forEach(async (m) => {
@@ -751,7 +903,7 @@
     const roleOptions = ['看板', '門牌', '外觀', '信箱', '公告', '截圖'];
 
     strip.innerHTML = photos.map((p, idx) => {
-      const src = p.thumbUrl || p.dataUrl || p.base64 || '';
+      const src = p.microThumb || p.thumbUrl || p.dataUrl || p.base64 || '';
       const driveUrl = getDrivePhotoUrl(p);
       const clarityClass = p.clarity === 'blurry' ? 'dot-blurry' : (p.clarity === 'warn' ? 'dot-warn' : 'dot-clear');
       const role = p.role || '看板';
@@ -851,6 +1003,7 @@
   function syncFormToActiveMission() {
     const m = state.activeMission;
     if (!m) return;
+    state.detailDirty = true;
     m.title = $('field-title').value.trim();
     m.brand = $('field-brand').value.trim();
     m.contact = $('field-contact').value.trim();
@@ -996,28 +1149,9 @@
     if (!found) return;
     state.activeMission = found;
     state.isDraftMode = false;
+    state.detailDirty = false;
     showView('mission');
     renderMissionDetail();
-
-    // 若已連線且尚未載入遠端照片內容，非同步向 GAS 拉取顯示
-    if (isLiveMode() && Array.isArray(found.photos) && found.photos.length > 0 && !found.photos[0].dataUrl && found.photos[0].fileId) {
-      try {
-        const res = await callGas('getMissionPhotos', {
-          fileIds: found.photos.map((p) => p.fileId)
-        }, 25000);
-        if (Array.isArray(res.photos)) {
-          res.photos.forEach((rp) => {
-            const target = found.photos.find((p) => p.fileId === rp.fileId);
-            if (target) target.dataUrl = rp.dataUrl;
-          });
-          if (state.activeMission && state.activeMission.id === found.id) {
-            renderPhotoStrip(found, false);
-          }
-        }
-      } catch (_) {
-        // silently ignore preview load failure on weak network
-      }
-    }
   }
 
   async function handleFilesSelected(fileList) {
@@ -1148,7 +1282,12 @@
               photoObj.fileUrl = addResp.added[0].fileUrl;
               photoObj.thumbnailUrl = addResp.added[0].thumbnailUrl;
             }
+            photoObj.microThumb = compressed.microThumb;
+            if (!targetMission.microThumb) targetMission.microThumb = compressed.microThumb;
             targetMission.photoCount = targetMission.photos.length;
+            saveRecent10Cache(state.missions);
+            await dbSet('kv', 'cachedLiveMissions', state.missions);
+            state.detailDirty = false;
             showToast(`已補拍並歸檔至原資料夾（${targetMission.photoCount} 張）`, 'ok');
           } catch (upErr) {
             const msg = String(upErr && upErr.message ? upErr.message : upErr);
@@ -1264,8 +1403,20 @@
           photos: photosPayload
         }, 60000);
 
-        if (thumb) await dbSet('thumbs', res.mission.id, thumb);
+        if (thumb) {
+          res.mission.microThumb = thumb;
+          await dbSet('thumbs', res.mission.id, thumb);
+        }
+        if (Array.isArray(res.mission.photos)) {
+          res.mission.photos.forEach((rp, idx) => {
+            if (m.photos[idx] && m.photos[idx].thumbUrl) {
+              rp.microThumb = m.photos[idx].thumbUrl;
+            }
+          });
+        }
         state.missions.unshift(res.mission);
+        saveRecent10Cache(state.missions);
+        await dbSet('kv', 'cachedLiveMissions', state.missions);
         state.draft = null;
         await dbDel('kv', 'draft');
         showToast(`已歸檔：${res.mission.folderName}`, 'ok');
@@ -1337,6 +1488,11 @@
 
     state.queue = remaining;
     await dbSet('kv', 'queue', state.queue);
+    if (okCount > 0) {
+      state.missions = sortMissionsDesc(state.missions);
+      saveRecent10Cache(state.missions);
+      await dbSet('kv', 'cachedLiveMissions', state.missions);
+    }
     setBusy(false);
     renderHome();
 
@@ -1349,10 +1505,10 @@
     }
   }
 
-  async function saveArchivedMissionUpdates(silent = true) {
-    const m = state.activeMission;
-    if (!m || state.isDraftMode) return;
-    syncFormToActiveMission();
+  async function saveArchivedMissionUpdates(silent = true, explicitMission = null) {
+    const m = explicitMission || state.activeMission;
+    if (!m || (!explicitMission && state.isDraftMode)) return;
+    if (!explicitMission) syncFormToActiveMission();
 
     const updates = {
       title: m.title,
@@ -1378,6 +1534,7 @@
       missingItems: m.missingItems
     };
 
+    saveRecent10Cache(state.missions);
     if (isLiveMode()) {
       try {
         await callGas('updateMission', { id: m.id, updates }, 25000);
@@ -1405,6 +1562,7 @@
         await callGas('deleteMission', { id: m.id, folderId: m.folderId || '' }, 25000);
       }
       state.missions = state.missions.filter((x) => x.id !== m.id);
+      saveRecent10Cache(state.missions);
       await dbDel('thumbs', m.id);
       await dbSet('kv', 'cachedLiveMissions', state.missions);
       state.activeMission = null;
@@ -1418,43 +1576,80 @@
     }
   }
 
-  /* ==================== Load Missions (含 9 秒超時保護) ==================== */
+  /* ==================== Load Missions (滾動 10 筆快取＋分層轉圈＋9 秒超時) ==================== */
+  function mergePreservedMicroThumbs(freshMissions, existingMissions) {
+    const map = new Map();
+    (existingMissions || []).forEach((em) => {
+      if (em && em.id) map.set(em.id, em);
+    });
+    return freshMissions.map((fm) => {
+      const old = map.get(fm.id);
+      if (!old) return fm;
+      if (!fm.microThumb && old.microThumb) fm.microThumb = old.microThumb;
+      if (Array.isArray(fm.photos) && Array.isArray(old.photos)) {
+        fm.photos = fm.photos.map((fp, i) => {
+          const op = old.photos.find((x) => (fp.fileId && x.fileId === fp.fileId) || x.fileName === fp.fileName) || old.photos[i];
+          if (op && !fp.microThumb && op.microThumb) {
+            return { ...fp, microThumb: op.microThumb };
+          }
+          return fp;
+        });
+      }
+      return fm;
+    });
+  }
+
   async function loadMissions(showFeedback = false) {
     state.loadError = '';
 
-    // 先讀取本地快取，避免畫面空白或卡在載入中
-    const cached = await dbGet('kv', 'cachedLiveMissions');
-    if (Array.isArray(cached) && cached.length > 0 && state.missions.length === 0) {
-      state.missions = cached;
+    // 1. 優先同步讀取 localStorage 最新 10 筆快取（零等待）
+    const recent10 = loadRecent10Cache();
+    if (state.missions.length === 0 && recent10.length > 0) {
+      state.missions = recent10;
+    }
+    const idbCached = await dbGet('kv', 'cachedLiveMissions');
+    if (Array.isArray(idbCached) && idbCached.length > state.missions.length) {
+      state.missions = mergePreservedMicroThumbs(idbCached, state.missions);
     }
 
     if (!isLiveMode()) {
       state.isLoadingList = false;
-      state.missions = Array.isArray(cached) ? cached : [];
+      state.isSyncingBg = false;
       renderHome();
       return;
     }
 
-    state.isLoadingList = true;
+    // 2. 分層 Loading：有快取顯示右上角小型轉圈；無快取顯示中央住商綠轉圈
+    const hasCache = state.missions.length > 0;
+    if (hasCache) {
+      state.isSyncingBg = true;
+      state.isLoadingList = false;
+    } else {
+      state.isLoadingList = true;
+      state.isSyncingBg = false;
+    }
     renderHome();
-    if (showFeedback) setBusy(true, '同步 Google 硬碟...', '讀取 _missions_index.json');
+    if (showFeedback && !hasCache) setBusy(true, '同步 Google 硬碟...', '讀取 _missions_index.json');
 
     try {
       const res = await callGas('listMissions', {}, 9000);
-      state.missions = Array.isArray(res.missions) ? res.missions : [];
+      const rawFresh = Array.isArray(res.missions) ? res.missions : [];
+      const sortedFresh = sortMissionsDesc(rawFresh);
+      state.missions = mergePreservedMicroThumbs(sortedFresh, state.missions);
       state.loadError = '';
+      saveRecent10Cache(state.missions);
       await dbSet('kv', 'cachedLiveMissions', state.missions);
       if (showFeedback) showToast(`已同步 ${state.missions.length} 筆任務`, 'ok');
     } catch (err) {
       const isTimeout = err && (err.name === 'AbortError' || String(err.message || '').includes('aborted'));
       state.loadError = isTimeout
-        ? '連線逾時（超過 9 秒無回應），請確認網路後點重新整理。'
+        ? '連線逾時（超過 9 秒無回應），請確認網路後點重試。'
         : String(err && err.message ? err.message : err);
-      state.missions = Array.isArray(cached) ? cached : [];
       if (showFeedback) showToast('連線失敗：' + state.loadError, 'warn');
     } finally {
       state.isLoadingList = false;
-      if (showFeedback) setBusy(false);
+      state.isSyncingBg = false;
+      if (showFeedback && !hasCache) setBusy(false);
       renderHome();
     }
   }
@@ -1585,16 +1780,37 @@
       openArchivedMission(card.dataset.openMission);
     });
 
-    // Detail Header
-    $('btn-back-home').addEventListener('click', async () => {
-      if (state.isDraftMode) {
+    // Detail Header（立即切頁、零等待；僅有變更時於背景非同步同步）
+    $('btn-back-home').addEventListener('click', () => {
+      const wasDraft = state.isDraftMode;
+      const wasDirty = state.detailDirty;
+      const target = state.activeMission;
+
+      if (wasDraft) {
+        if (wasDirty) {
+          syncFormToActiveMission();
+          persistDraft();
+        }
+      } else if (wasDirty && target) {
         syncFormToActiveMission();
-        await persistDraft();
-      } else {
-        await saveArchivedMissionUpdates(true);
+        saveRecent10Cache(state.missions);
+        dbSet('kv', 'cachedLiveMissions', state.missions);
       }
+
+      // 立即切換回首頁並渲染本機快取（絕不 await GAS API）
+      state.detailDirty = false;
       showView('home');
       renderHome();
+
+      // 若已歸檔且有變更，於背景非同步同步至 Google 硬碟
+      if (!wasDraft && wasDirty && target && isLiveMode()) {
+        state.isSyncingBg = true;
+        renderHome();
+        saveArchivedMissionUpdates(true, target).finally(() => {
+          state.isSyncingBg = false;
+          renderHome();
+        });
+      }
     });
 
     // Photo capture & gallery
@@ -1835,6 +2051,15 @@
   /* ==================== Init ==================== */
   async function init() {
     loadSettings();
+    bindEvents();
+
+    // 秒開：同步載入 localStorage 最新 10 筆快取並立刻渲染
+    const instantRecent = loadRecent10Cache();
+    if (instantRecent.length > 0) {
+      state.missions = instantRecent;
+    }
+    renderHome();
+
     try {
       state.db = await openDB();
       // 自動清理舊版殘留的 demoMissions 快取
@@ -1846,7 +2071,6 @@
       // fallback without IndexedDB
     }
 
-    bindEvents();
     try {
       await loadMissions(false);
     } catch (_) {
