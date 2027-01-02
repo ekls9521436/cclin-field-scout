@@ -414,14 +414,14 @@
     <div id="modal-ai-mission-confirm" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ai-confirm-title">
       <div class="modal-sheet">
         <div class="modal-head">
-          <h3 id="ai-confirm-title">AI 初級任務組辨識</h3>
+          <h3 id="ai-confirm-title">AI 任務組綜合判斷</h3>
           <button type="button" class="icon-btn" data-close-modal="modal-ai-mission-confirm" aria-label="關閉">✕</button>
         </div>
         <div class="modal-body">
-          <p class="ai-confirm-msg">是否進行「AI 初級任務組辨識」（依目前任務組全部資訊判斷，不留歷史紀錄）？</p>
+          <p class="ai-confirm-msg">是否進行「AI 任務組綜合判斷」（依目前任務組全部照片與已填欄位進行綜合判斷，不留歷史紀錄）？</p>
         </div>
         <div class="modal-foot ai-modal-foot-col">
-          <button id="btn-ai-confirm-yes" type="button" class="btn btn-primary btn-block">是，進行 AI 辨識</button>
+          <button id="btn-ai-confirm-yes" type="button" class="btn btn-primary btn-block">是，進行 AI 綜合判斷</button>
           <button id="btn-ai-confirm-no" type="button" class="btn btn-outline btn-block">否，直接上傳</button>
           <button id="btn-ai-confirm-cancel" type="button" class="crm-link-btn ai-cancel-link" data-close-modal="modal-ai-mission-confirm">取消</button>
         </div>
@@ -432,12 +432,12 @@
     <div id="modal-ai-mission-review" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ai-review-title">
       <div class="modal-sheet modal-sheet-tall">
         <div class="modal-head">
-          <h3 id="ai-review-title">AI 初級任務組判斷結果（可微調）</h3>
+          <h3 id="ai-review-title">AI 任務組綜合判斷結果（可微調）</h3>
           <button type="button" class="icon-btn" data-close-modal="modal-ai-mission-review" aria-label="關閉">✕</button>
         </div>
         <div class="modal-body">
           <div id="ai-review-error-banner" class="ai-review-warn hidden"></div>
-          <p class="helper-note">以下為依目前任務組全部資訊整合之判斷結果，確認或微調後將覆蓋寫入（不留歷史辨識紀錄）。</p>
+          <p class="helper-note">以下為依目前任務組全部照片與已填欄位進行綜合判斷之結果，確認或微調後將覆蓋寫入（不留歷史紀錄）。</p>
           <div class="field-group">
             <label for="ai-rev-discovery" class="field-label">整組發現</label>
             <textarea id="ai-rev-discovery" rows="2" placeholder="這組任務帶來的核心觀察摘要"></textarea>

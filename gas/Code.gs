@@ -345,7 +345,7 @@ function buildSummaryText_(mission) {
   var fa = mission.fieldAnalysis;
   if (fa && typeof fa === 'object') {
     lines.push('----------------------------------------');
-    lines.push('【AI 整包情報發現（' + (fa.analysisStatus || 'completed') + '）】');
+    lines.push('【AI 任務組綜合判斷（' + (fa.analysisStatus || 'completed') + '）】');
     if (fa.discovery) lines.push('整組發現：' + fa.discovery);
     if (Array.isArray(fa.facts) && fa.facts.length > 0) {
       lines.push('現場事實：');
@@ -629,8 +629,8 @@ function handleAnalyzeMission_(body, cfg) {
     return { ok: false, analysisStatus: 'failed', error: '照片數量超過上限（最多 ' + MAX_PHOTOS_PER_MISSION + ' 張）。' };
   }
 
-  // 若為已歸檔任務更新（前端僅帶 fileId 無 base64），從索引驗證歸屬後由 Drive 讀取照片
-  var needsDriveLookup = photos.some(function (p) { return p && !p.base64 && p.fileId; });
+  // 若為已歸檔任務更新（前端帶 fileId 無 base64，或未傳 photos），從索引驗證歸屬後由 Drive 讀取完整照片
+  var needsDriveLookup = photos.length === 0 || photos.some(function (p) { return p && !p.base64 && p.fileId; });
   var ownerMission = null;
   if (needsDriveLookup) {
     var targetId = String(body.id || mission.id || mission.missionId || '').trim();
@@ -648,10 +648,14 @@ function handleAnalyzeMission_(body, cfg) {
       } catch (e) {}
     }
   }
+  if (photos.length === 0 && ownerMission && Array.isArray(ownerMission.photos) && ownerMission.photos.length > 0) {
+    photos = ownerMission.photos.slice(0, MAX_PHOTOS_PER_MISSION);
+  }
 
   var validPhotoIds = [];
   var parts = [];
   var photoManifest = [];
+  var maxDriveReadBytes = Math.max(MAX_PHOTO_BYTES, 4 * 1024 * 1024);
 
   for (var i = 0; i < photos.length; i++) {
     var p = photos[i] || {};
@@ -674,7 +678,7 @@ function handleAnalyzeMission_(body, cfg) {
           if (df && !df.isTrashed() && isFileInFolder_(df, ownerMission.folderId)) {
             var blob = df.getBlob();
             var bytes = blob.getBytes();
-            if (bytes.length <= MAX_PHOTO_BYTES) {
+            if (bytes.length > 0 && bytes.length <= maxDriveReadBytes) {
               inlineB64 = Utilities.base64Encode(bytes);
               inlineMime = blob.getContentType() || 'image/jpeg';
             }
@@ -706,25 +710,25 @@ function handleAnalyzeMission_(body, cfg) {
     mission.primaryLocation || mission.addressOrIntersection || mission.road || mission.roadName
   );
   if (parts.length === 0 && !hasTextContext) {
-    return { ok: false, analysisStatus: 'failed', error: '缺少任務照片與文字資訊，無法進行整包分析。' };
+    return { ok: false, analysisStatus: 'failed', error: '缺少任務照片與文字資訊，無法進行任務組綜合判斷。' };
   }
 
   var photoListText = validPhotoIds.length > 0
     ? ('全部照片（依序對應 ' + validPhotoIds.join(', ') + '）')
-    : '目前任務文字欄位（未附照片）';
+    : '目前任務已填文字欄位（未附照片）';
 
   var prompt = [
-    '你是台灣房仲外勤情報分析助手（C.C.LIN.外勤隨手拍募集系統）。',
-    '目前是【AI 初級任務組辨識】，請綜合以下任務組全部資訊與' + photoListText + '進行彙整判斷（不留歷史紀錄，僅輸出最新一次綜合判斷）。',
-    '【嚴格規則】',
-    '1. 必須區分「現場事實（facts）」與「初步線索／推論（leads）」：',
-    '   - facts：只寫照片或欄位中明確看得到的事實，sourceType 固定為 "observed"。',
-    '   - leads：屬於房仲開發角度的推測或機會線索，sourceType 固定為 "inferred"，不可寫成已確定事實（例如：有施工圍籬不等於該棟一定有都更）。',
-    '2. photoIds 只能引用本次實際提供的照片 ID：[' + validPhotoIds.join(', ') + ']，絕不可編造不存在的 ID。',
-    '3. toVerify：列出回辦公室／CRM 最需要查證的事項。',
-    '4. discovery：用 1～2 句簡明說明「這組任務資料帶來了什麼發現」。',
-    '5. suggestedActions：列出 CRM 可執行的後續查證方向（如查實價登錄、地籍圖資、建物屋齡）。',
-    '【任務組目前全部欄位】',
+    '你是台灣房仲外勤情報分析助手（C.C.LIN.FieldScout）。',
+    '目前是【AI 任務組綜合判斷】（不同於拍照當下的單張照片辨識），請綜合此任務組的' + photoListText + '與以下已填文字欄位，做一次完整的跨照片綜合判斷（不留歷史紀錄，僅輸出最新一次綜合判斷）。',
+    '【嚴格輸出規則】',
+    '1. 必須清楚區分「現場事實（facts）」與「初步線索／推論（leads）」：',
+    '   - facts（現場事實）：只寫照片或已填欄位中明確看得到的事實，sourceType 固定為 "observed"，並附上對應的照片編號（如 P001）。',
+    '   - leads（初步線索）：明確屬於房仲開發角度的推論與觀察方向，sourceType 固定為 "inferred"，絕不可把推測寫成已確定事實（例如：附近有施工圍籬不等於該建物一定有都更）。',
+    '2. photoIds 只能引用本次實際提供的照片編號：[' + validPhotoIds.join(', ') + ']，絕不可編造不存在的編號。',
+    '3. toVerify（待查證事項）：列出回辦公室／CRM 最需要查證的項目。',
+    '4. discovery（整組任務發現）：用 1～2 句簡明總結這整組照片與欄位帶來什麼核心發現。',
+    '5. suggestedActions（建議後續行動）：列出供 CRM 執行的具體查證方向（如查實價登錄、建物屋齡、地籍／謄本或相鄰基地狀態）。',
+    '【任務組目前全部已填欄位】',
     JSON.stringify({
       title: mission.title || '',
       type: mission.type || mission.sourceType || '',
@@ -791,7 +795,7 @@ function handleAnalyzeMission_(body, cfg) {
     return {
       ok: false,
       analysisStatus: 'failed',
-      error: res.error || '整包 AI 分析失敗。'
+      error: res.error || 'AI 任務組綜合判斷失敗。'
     };
   }
 

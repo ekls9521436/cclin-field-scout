@@ -832,7 +832,7 @@
       if (hasFa) {
         let html = '';
         if (fa.analysisStatus === 'failed') {
-          html += `<div class="fa-sec"><span class="fa-badge fa-badge-warn">整包 AI 分析失敗（不影響歸檔）</span></div>`;
+          html += `<div class="fa-sec"><span class="fa-badge fa-badge-warn">AI 任務組綜合判斷失敗（不影響歸檔）</span></div>`;
         } else {
           if (fa.discovery) {
             html += `<div class="fa-sec"><strong>整組發現：</strong>${escapeHtml(fa.discovery)}</div>`;
@@ -1471,6 +1471,7 @@
     // 準備打包資料（分開傳 photos，不將 Base64 寫入 _missions_index.json）
     const photosPayload = m.photos.map((p, idx) => ({
       photoId: p.photoId || ('P' + String(idx + 1).padStart(3, '0')),
+      fileId: p.fileId || '',
       role: p.role || '其他',
       clarity: p.clarity || 'clear',
       clarityNote: p.clarityNote || '',
@@ -1516,7 +1517,7 @@
     };
 
     if (isLiveMode()) {
-      // 上傳前先詢問是否進行「AI 初級任務組辨識」（依目前任務組全部資訊判斷，不留歷史紀錄）
+      // 上傳前先詢問是否進行「AI 任務組綜合判斷」（依目前任務組全部照片與已填欄位進行綜合判斷，不留歷史紀錄）
       const aiFlow = await promptAndMaybeRunMissionAi(cleanMissionMeta, photosPayload);
       if (!aiFlow.proceed) return;
       if (aiFlow.applyAi && aiFlow.fieldAnalysis) {
@@ -2030,7 +2031,7 @@
     const warnEl = $('ai-review-error-banner');
     if (warnEl) {
       if (!aiOutcome || !aiOutcome.ok) {
-        warnEl.textContent = `AI 辨識未成功（${(aiOutcome && aiOutcome.error) || '連線逾時或失敗'}），仍可直接確認或略過 AI 結果上傳，不影響任務保存。`;
+        warnEl.textContent = `AI 綜合判斷未成功（${(aiOutcome && aiOutcome.error) || '連線逾時或失敗'}），仍可直接確認或略過 AI 結果上傳，不影響任務保存。`;
         warnEl.classList.remove('hidden');
       } else {
         warnEl.textContent = '';
@@ -2055,13 +2056,13 @@
         id: missionMeta.id || '',
         mission: missionMeta,
         photos: Array.isArray(photosForAi) ? photosForAi : []
-      }, 22000);
+      }, 30000);
       if (resp && resp.ok && resp.fieldAnalysis) {
         return { ok: true, fieldAnalysis: resp.fieldAnalysis };
       }
       return {
         ok: false,
-        error: (resp && resp.error) || 'AI 未回傳有效結果',
+        error: (resp && resp.error) || 'AI 未回傳有效判斷結果',
         fieldAnalysis: {
           facts: [], leads: [], toVerify: [], discovery: '', suggestedActions: [],
           analysisStatus: 'failed',
@@ -2083,7 +2084,7 @@
 
   function applyFieldAnalysisToMission(target, fieldAnalysis) {
     if (!target || !fieldAnalysis) return;
-    // 僅保留最新一次判斷結果，不保存任何歷史辨識紀錄
+    // 僅保留最新一次判斷結果，不保存任何歷史紀錄
     target.fieldAnalysis = fieldAnalysis;
     if (fieldAnalysis.discovery) {
       target.agentAngle = fieldAnalysis.discovery;
@@ -2098,7 +2099,7 @@
     if (choice === 'cancel') return { proceed: false, applyAi: false };
     if (choice === 'no') return { proceed: true, applyAi: false };
 
-    setBusy(true, 'AI 初級任務組辨識中...', '依目前任務組全部資訊整合判斷（不留歷史紀錄）');
+    setBusy(true, 'AI 任務組綜合判斷中...', '依目前任務組全部照片與已填欄位進行綜合判斷（不留歷史紀錄）');
     let aiOutcome;
     try {
       aiOutcome = await runMissionAiAnalysis(missionMeta, photosForAi);
@@ -2280,7 +2281,7 @@
       if (act === 'focus-note') $('field-note').focus();
     });
 
-    // Explicit "更新" button for manual field edits（先詢問是否進行 AI 初級任務組辨識，再寫回雲端 _missions_index.json）
+    // Explicit "更新" button for manual field edits（先詢問是否進行 AI 任務組綜合判斷，再寫回雲端 _missions_index.json）
     $('btn-update-fields').addEventListener('click', async () => {
       if (!state.activeMission) return;
       if (state.isDraftMode) {
@@ -2299,6 +2300,8 @@
         const photosForAi = (Array.isArray(m.photos) ? m.photos : []).map((p, idx) => ({
           photoId: p.photoId || ('P' + String(idx + 1).padStart(3, '0')),
           fileId: p.fileId || '',
+          base64: p.base64 || '',
+          mimeType: p.mimeType || 'image/jpeg',
           role: p.role || '其他',
           clarity: p.clarity || 'clear',
           capturedAt: p.capturedAt || ''
