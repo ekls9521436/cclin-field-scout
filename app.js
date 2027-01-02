@@ -181,14 +181,44 @@
     });
   }
 
+  function extractCityDistrict(candidates) {
+    const list = Array.isArray(candidates) ? candidates : [candidates];
+    let city = '';
+    let district = '';
+    const cityRe = /((?:[臺台][北中南東]|新北|桃園|高雄|基隆|新竹|嘉義|苗栗|彰化|南投|雲林|屏東|宜蘭|花蓮|澎湖|金門|連江)[市縣])/;
+    const distRe = /((?:[臺台][北中南東]|新北|桃園|高雄|基隆|新竹|嘉義|苗栗|彰化|南投|雲林|屏東|宜蘭|花蓮|澎湖|金門|連江)[市縣])\s*([\u4e00-\u9fff]{1,4}[區鄉鎮市])/;
+    const bareDistRe = /(?:^|[\s\d台灣臺灣])([\u4e00-\u9fff]{1,3}[區鄉鎮])/;
+    for (const raw of list) {
+      const s = String(raw || '').trim();
+      if (!s) continue;
+      if (!city) {
+        const cm = s.match(cityRe);
+        if (cm) city = cm[1].replace(/^臺/, '台');
+      }
+      if (!district) {
+        const dm = s.match(distRe);
+        if (dm) {
+          if (!city) city = dm[1].replace(/^臺/, '台');
+          district = dm[2];
+        } else {
+          const bm = s.match(bareDistRe);
+          if (bm && bm[1] !== '社區' && !bm[1].endsWith('社區')) district = bm[1];
+        }
+      }
+      if (city && district) break;
+    }
+    return { city, district };
+  }
+
   function compactMissionForRecentCache(m) {
     const photos = Array.isArray(m.photos)
-      ? m.photos.map((p) => {
+      ? m.photos.map((p, idx) => {
           const tiny = (p.microThumb && p.microThumb.length < 14000)
             ? p.microThumb
             : (p.thumbUrl && p.thumbUrl.length < 14000 ? p.thumbUrl : '');
           return {
-            index: p.index,
+            photoId: p.photoId || ('P' + String(idx + 1).padStart(3, '0')),
+            index: p.index || (idx + 1),
             fileId: p.fileId || '',
             fileName: p.fileName || '',
             fileUrl: p.fileUrl || '',
@@ -197,6 +227,8 @@
             clarity: p.clarity || 'clear',
             clarityNote: p.clarityNote || '',
             sizeKB: p.sizeKB || 0,
+            uploadStatus: p.uploadStatus || '',
+            uploadedAt: p.uploadedAt || '',
             capturedAt: p.capturedAt || '',
             microThumb: tiny
           };
@@ -205,6 +237,7 @@
     const firstTiny = (m.microThumb && m.microThumb.length < 14000)
       ? m.microThumb
       : ((photos[0] && photos[0].microThumb) || '');
+    const geoCD = extractCityDistrict([m.primaryLocation, m.addressOrIntersection, m.locationClue, m.geocodedAddress, m.road, m.roadName]);
     return {
       id: m.id,
       missionId: m.missionId || m.missionCode || '',
@@ -217,17 +250,24 @@
       contact: m.contact || '',
       phone: m.phone || '',
       rawText: m.rawText || '',
+      city: m.city || geoCD.city || '',
+      district: m.district || geoCD.district || '',
       road: m.road || m.roadName || '',
       roadName: m.roadName || m.road || '',
       addressOrIntersection: m.addressOrIntersection || m.locationClue || '',
       locationClue: m.locationClue || m.addressOrIntersection || '',
+      primaryLocation: m.primaryLocation || m.addressOrIntersection || m.locationClue || m.road || m.roadName || m.geocodedAddress || '',
+      locationSource: m.locationSource || '',
+      locationVerified: Boolean(m.locationVerified),
+      gpsLocation: m.gpsLocation || m.gps || null,
       geocodedAddress: m.geocodedAddress || '',
       note: m.note || m.fieldNote || '',
       fieldNote: m.fieldNote || m.note || '',
       sceneSignals: Array.isArray(m.sceneSignals) ? m.sceneSignals : [],
       agentAngle: m.agentAngle || '',
       nextCheck: m.nextCheck || '',
-      gps: m.gps || null,
+      fieldAnalysis: (m.fieldAnalysis && typeof m.fieldAnalysis === 'object') ? m.fieldAnalysis : null,
+      gps: m.gps || m.gpsLocation || null,
       startedAt: m.startedAt || '',
       endedAt: m.endedAt || '',
       archivedAt: m.archivedAt || '',
@@ -1180,6 +1220,9 @@
         lng: mission.gps.lng
       }, 20000);
       mission.geocodedAddress = res.address || '';
+      const geoCD = extractCityDistrict([mission.primaryLocation, mission.locationClue, res.address]);
+      if (!mission.city && (res.city || geoCD.city)) mission.city = res.city || geoCD.city;
+      if (!mission.district && (res.district || geoCD.district)) mission.district = res.district || geoCD.district;
       // 位址優先權：人工 / 照片辨識優先，無明確地點時才以 GPS 反查作為主要位置
       if (mission.locationSource !== 'manual' && mission.locationSource !== 'photo') {
         if (!mission.roadName && res.roadName) {
@@ -1483,6 +1526,7 @@
       base64: p.base64 || ''
     }));
 
+    const geoCD = extractCityDistrict([m.primaryLocation, m.locationClue, m.geocodedAddress, m.roadName]);
     const cleanMissionMeta = {
       id: m.id,
       title: m.title,
@@ -1492,6 +1536,8 @@
       contact: m.contact || '',
       phone: m.phone || '',
       rawText: m.rawText || '',
+      city: m.city || geoCD.city || '',
+      district: m.district || geoCD.district || '',
       road: m.roadName || '',
       roadName: m.roadName || '',
       addressOrIntersection: m.locationClue || '',
@@ -1731,6 +1777,10 @@
     if (!m || (!explicitMission && state.isDraftMode)) return;
     if (!explicitMission) syncFormToActiveMission();
 
+    const geoCD = extractCityDistrict([m.primaryLocation, m.locationClue, m.addressOrIntersection, m.geocodedAddress, m.roadName, m.road]);
+    if (!m.city && geoCD.city) m.city = geoCD.city;
+    if (!m.district && geoCD.district) m.district = geoCD.district;
+
     const updates = {
       title: m.title,
       type: m.sourceType || m.type || '',
@@ -1739,6 +1789,8 @@
       contact: m.contact,
       phone: m.phone,
       rawText: m.rawText,
+      city: m.city || geoCD.city || '',
+      district: m.district || geoCD.district || '',
       road: m.roadName || m.road || '',
       roadName: m.roadName || m.road || '',
       addressOrIntersection: m.locationClue || m.addressOrIntersection || '',
@@ -2088,9 +2140,15 @@
     target.fieldAnalysis = fieldAnalysis;
     if (fieldAnalysis.discovery) {
       target.agentAngle = fieldAnalysis.discovery;
+      if (state.activeMission === target && $('field-agent-angle')) {
+        $('field-agent-angle').value = target.agentAngle;
+      }
     }
     if (Array.isArray(fieldAnalysis.toVerify) && fieldAnalysis.toVerify.length > 0) {
       target.nextCheck = fieldAnalysis.toVerify.slice(0, 2).join('；');
+      if (state.activeMission === target && $('field-next-check')) {
+        $('field-next-check').value = target.nextCheck;
+      }
     }
   }
 
@@ -2315,7 +2373,7 @@
 
       updateFieldSaveButton(true);
       try {
-        const ok = await saveArchivedMissionUpdates(false);
+        const ok = await saveArchivedMissionUpdates(false, m);
         if (ok && state.activeMission && state.activeMission.id === m.id) {
           renderMissionDetail();
         }

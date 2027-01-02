@@ -259,10 +259,50 @@ function getOrCreateDateFolder_(rootFolder, dateParts) {
   return getOrCreateFolder_(mFolder, dateParts.dd);
 }
 
+function extractCityDistrict_(candidates) {
+  var list = Array.isArray(candidates) ? candidates : [candidates];
+  var city = '';
+  var district = '';
+  var cityRe = /((?:[臺台][北中南東]|新北|桃園|高雄|基隆|新竹|嘉義|苗栗|彰化|南投|雲林|屏東|宜蘭|花蓮|澎湖|金門|連江)[市縣])/;
+  var distRe = /((?:[臺台][北中南東]|新北|桃園|高雄|基隆|新竹|嘉義|苗栗|彰化|南投|雲林|屏東|宜蘭|花蓮|澎湖|金門|連江)[市縣])\s*([\u4e00-\u9fff]{1,4}[區鄉鎮市])/;
+  var bareDistRe = /(?:^|[\s\d台灣臺灣])([\u4e00-\u9fff]{1,3}[區鄉鎮])/;
+  for (var i = 0; i < list.length; i++) {
+    var s = String(list[i] || '').trim();
+    if (!s) continue;
+    if (!city) {
+      var cm = s.match(cityRe);
+      if (cm) city = cm[1].replace(/^臺/, '台');
+    }
+    if (!district) {
+      var dm = s.match(distRe);
+      if (dm) {
+        if (!city) city = dm[1].replace(/^臺/, '台');
+        district = dm[2];
+      } else {
+        var bm = s.match(bareDistRe);
+        if (bm && bm[1] !== '社區' && !/社區$/.test(bm[1])) district = bm[1];
+      }
+    }
+    if (city && district) break;
+  }
+  return { city: city, district: district };
+}
+
+function ensureMissionGeoFields_(m) {
+  if (!m || typeof m !== 'object') return m;
+  if (!m.primaryLocation) {
+    m.primaryLocation = String(m.addressOrIntersection || m.locationClue || m.road || m.roadName || m.geocodedAddress || '');
+  }
+  var cd = extractCityDistrict_([m.primaryLocation, m.addressOrIntersection, m.locationClue, m.geocodedAddress, m.road, m.roadName]);
+  if (!m.city && cd.city) m.city = cd.city;
+  if (!m.district && cd.district) m.district = cd.district;
+  return m;
+}
+
 // 免費 GPS 座標轉中文地址（GAS 內建，免申請 Maps API Key）
 function reverseGeocodeZh_(lat, lng) {
   if (!isFinite(Number(lat)) || !isFinite(Number(lng))) {
-    return { address: '', roadName: '' };
+    return { address: '', roadName: '', city: '', district: '' };
   }
   try {
     var res = Maps.newGeocoder().setLanguage('zh-TW').reverseGeocode(Number(lat), Number(lng));
@@ -270,19 +310,31 @@ function reverseGeocodeZh_(lat, lng) {
       var top = res.results[0];
       var addr = String(top.formatted_address || '').replace(/^台灣/, '').trim();
       var roadName = '';
+      var city = '';
+      var district = '';
       if (Array.isArray(top.address_components)) {
         for (var i = 0; i < top.address_components.length; i++) {
           var comp = top.address_components[i];
-          if (comp.types && comp.types.indexOf('route') !== -1) {
+          var types = comp.types || [];
+          if (!roadName && types.indexOf('route') !== -1) {
             roadName = comp.long_name || comp.short_name || '';
-            break;
+          }
+          if (!city && types.indexOf('administrative_area_level_1') !== -1) {
+            city = String(comp.long_name || comp.short_name || '').replace(/^臺/, '台');
+          }
+          if (!district && (types.indexOf('administrative_area_level_3') !== -1 || types.indexOf('administrative_area_level_2') !== -1 || types.indexOf('sublocality_level_1') !== -1)) {
+            var cand = String(comp.long_name || comp.short_name || '');
+            if (/[區鄉鎮市]$/.test(cand) && cand !== city) district = cand;
           }
         }
       }
-      return { address: addr, roadName: roadName };
+      var fallbackCD = extractCityDistrict_(addr);
+      if (!city) city = fallbackCD.city;
+      if (!district) district = fallbackCD.district;
+      return { address: addr, roadName: roadName, city: city, district: district };
     }
   } catch (e) {}
-  return { address: '', roadName: '' };
+  return { address: '', roadName: '', city: '', district: '' };
 }
 
 function buildSummaryText_(mission) {
@@ -518,7 +570,7 @@ function handleReverseGeocode_(body) {
   }
   var geo = reverseGeocodeZh_(lat, lng);
   if (geo.address) {
-    return { ok: true, address: geo.address, roadName: geo.roadName, road: geo.roadName };
+    return { ok: true, address: geo.address, roadName: geo.roadName, road: geo.roadName, city: geo.city || '', district: geo.district || '' };
   }
   return { ok: false, error: 'Maps.newGeocoder 無法反查該座標。' };
 }
@@ -909,6 +961,7 @@ function handleListMissionsPage_(body, cfg) {
       if (p && p.fileId && thumbs[p.fileId]) p.microThumb = thumbs[p.fileId];
     });
     if (photos.length && photos[0].microThumb) copy.microThumb = photos[0].microThumb;
+    ensureMissionGeoFields_(copy);
     return copy;
   });
   return {
@@ -929,6 +982,8 @@ function handleListMissions_(cfg) {
   var indexObj = readIndex_(root);
   var missions = indexObj.data.missions.slice().sort(function (a, b) {
     return String(b.startedAt || b.archivedAt || b.date || '').localeCompare(String(a.startedAt || a.archivedAt || a.date || ''));
+  }).map(function (m) {
+    return ensureMissionGeoFields_(JSON.parse(JSON.stringify(m)));
   });
   return {
     ok: true,
@@ -1042,6 +1097,8 @@ function handleArchiveMission_(body, cfg) {
       var finalTitle = String(mission.title || '').trim();
       if (!finalTitle || finalTitle === '新外勤任務') finalTitle = topic;
 
+      var geoCD = extractCityDistrict_([mission.primaryLocation, addrVal, mission.geocodedAddress, roadVal]);
+
       cleanRecord = {
         schemaVersion: '1.0.10',
         appVersion: APP_VERSION,
@@ -1050,6 +1107,8 @@ function handleArchiveMission_(body, cfg) {
 
         missionId: missionId,
         date: dateParts.ymd,
+        city: String(mission.city || geoCD.city || ''),
+        district: String(mission.district || geoCD.district || ''),
         road: roadVal,
         addressOrIntersection: addrVal,
         primaryLocation: String(mission.primaryLocation || addrVal || roadVal || mission.geocodedAddress || ''),
@@ -1147,7 +1206,7 @@ function handleUpdateMission_(body, cfg) {
 
     var allowed = [
       'title', 'type', 'sourceType', 'brand', 'contact', 'phone', 'rawText',
-      'road', 'roadName', 'addressOrIntersection', 'locationClue',
+      'city', 'district', 'road', 'roadName', 'addressOrIntersection', 'locationClue',
       'primaryLocation', 'locationSource', 'locationVerified', 'gpsLocation',
       'geocodedAddress', 'note', 'fieldNote',
       'sceneSignals', 'agentAngle', 'nextCheck', 'fieldAnalysis',
@@ -1171,6 +1230,8 @@ function handleUpdateMission_(body, cfg) {
 
     if (updates.note !== undefined) found.fieldNote = updates.note;
     else if (updates.fieldNote !== undefined) found.note = updates.fieldNote;
+
+    ensureMissionGeoFields_(found);
 
     if (!found.createdAt) found.createdAt = found.archivedAt || found.startedAt || new Date().toISOString();
     found.schemaVersion = '1.0.10';
