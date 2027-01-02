@@ -2204,3 +2204,22 @@ html.scout-locked body { background: #f4f7f5; }
 .pager-wrap { display: flex; align-items: center; justify-content: center; gap: 14px; padding: 14px 0 6px; }
 .pager-text { font-size: 13px; color: #6b7a72; }
 .pager-wrap .btn[disabled] { opacity: .4; pointer-events: none; }
+
+
+/* ==================== v1.0.10 備份還原與整包情報發現 ==================== */
+.queue-banner { flex-wrap: wrap; gap: 10px; }
+.queue-banner-actions { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; }
+.queue-warn-text { display: block; color: #b45309; font-weight: 700; font-size: 12px; margin-top: 2px; }
+.field-analysis-box {
+  margin: 10px 0; padding: 10px 12px; background: #f4f8f5;
+  border: 1px solid #d4e4da; border-radius: 10px; font-size: 13px; line-height: 1.5;
+}
+.fa-sec { margin-top: 6px; }
+.fa-sec:first-child { margin-top: 0; }
+.fa-badge {
+  display: inline-block; padding: 1px 6px; border-radius: 6px;
+  font-size: 11px; font-weight: 700; margin-right: 4px;
+}
+.fa-badge-fact { background: #dcfce7; color: #166534; }
+.fa-badge-lead { background: #fef3c7; color: #92400e; }
+.fa-badge-warn { background: #fee2e2; color: #991b1b; }

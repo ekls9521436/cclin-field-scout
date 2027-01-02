@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="外勤隨手拍" />
-  <title>外勤隨手拍｜C.C.LIN Field Scout</title>
+  <title>C.C.LIN.外勤隨手拍募集系統 v1.0.10</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
   <link rel="icon" type="image/png" href="./icons/icon-192.png" />
@@ -41,7 +41,7 @@
           <img src="./icons/icon-192.png" alt="外勤隨手拍" class="brand-logo" />
           <div class="brand-text">
             <h1>外勤隨手拍</h1>
-            <span class="brand-sub">C.C.LIN Field Scout <small>v1.0.9</small></span>
+            <span class="brand-sub">C.C.LIN.外勤隨手拍募集系統 <small>v1.0.10</small></span>
           </div>
         </div>
         <div class="topbar-actions">
@@ -78,11 +78,17 @@
         <!-- Weak Network Pending Archive Queue Banner -->
         <div id="banner-queue" class="queue-banner hidden">
           <div class="queue-banner-text">
-            <strong>有 <span id="queue-count">0</span> 筆任務待補上傳硬碟</strong>
+            <strong>有 <span id="queue-count">0</span> 筆任務待補上傳硬碟（<span id="queue-size-text">0 KB</span>）</strong>
+            <span id="queue-warn-text" class="queue-warn-text hidden">⚠️ 佇列容量或筆數偏高，建議先匯出 JSON 備份或連線重試。</span>
             <span>外勤收訊恢復後可一鍵重試，照片不會遺失。</span>
           </div>
-          <button id="btn-retry-queue" type="button" class="btn btn-sm btn-warning">立即重試</button>
+          <div class="queue-banner-actions">
+            <button id="btn-retry-queue" type="button" class="btn btn-sm btn-warning">立即重試</button>
+            <button id="btn-export-queue" type="button" class="btn btn-sm btn-outline">匯出備份</button>
+            <button id="btn-import-queue" type="button" class="btn btn-sm btn-outline">匯入還原</button>
+          </div>
         </div>
+        <input id="input-import-queue" type="file" accept="application/json,.json" class="sr-only" />
 
         <!-- Primary Hero Action -->
         <div class="cta-hero">
@@ -306,6 +312,7 @@
             <span class="muted-meta">AI 初步假設・待查證</span>
           </div>
           <div id="scene-signals-list" class="signal-chip-row"></div>
+          <div id="field-analysis-box" class="field-analysis-box hidden"></div>
           <div class="field-group">
             <label for="field-agent-angle" class="field-label">開發切入點建議</label>
             <textarea id="field-agent-angle" rows="2" placeholder="拍到老屋、搬家、空置、施工圍籬或街廓時，AI 會自動整理值得查證的切入點..."></textarea>
@@ -439,30 +446,35 @@
             <p id="settings-test-result" class="test-result hidden"></p>
 
             <div class="crm-options-row">
-              <span class="muted-meta">清除驗證（下次需重新輸入密碼）</span>
+              <span class="muted-meta">防誤開操作鎖（資料安全仍靠 GAS 存取密鑰）</span>
               <button id="btn-lock-device" type="button" class="crm-link-btn">🔒 鎖定目前設備</button>
+            </div>
+
+            <div class="crm-options-row">
+              <span class="muted-meta">弱網待上傳備份（含照片・僅本機保存）</span>
+              <button id="btn-import-queue-settings" type="button" class="crm-link-btn">📥 匯入備份還原</button>
             </div>
 
             <details id="gas-guide-details" class="guide-details crm-guide-details">
               <summary class="guide-summary crm-guide-summary">
                 <span class="crm-tri" aria-hidden="true">▸</span>
-                <span>GAS設定與v1.0.9教學</span>
+                <span>GAS設定與v1.0.10教學</span>
               </summary>
               <div class="guide-body crm-guide-body">
                 <div class="crm-yellow-note">
-                  <strong>v1.0.9 說明</strong>：<code>GEMINI_API_KEY</code> 請填在 GAS「指令碼屬性」，不會寫入腳本。已部署過者貼上新版並選「建立新版本」即可，網址不變。
+                  <strong>v1.0.10 說明</strong>：<code>GEMINI_API_KEY</code> 請填在 GAS「指令碼屬性」，不會寫入腳本。已部署過者貼上新版並選「建立新版本」即可，網址不變。
                 </div>
                 <div class="guide-steps crm-guide-steps">
                   <ol>
                     <li>打開 <a href="https://script.google.com/" target="_blank" rel="noopener noreferrer">script.google.com</a> → 點「新專案」（獨立專案，勿覆蓋 CRM）。</li>
                     <li>左側齒輪「專案設定 → 指令碼屬性」新增 <code>GEMINI_API_KEY</code>。</li>
-                    <li>清空 <code>Code.gs</code>，按下方「<strong>📋 一鍵複製 GAS 腳本 v1.0.9</strong>」貼上並按 Ctrl+S 存檔（已自動帶入密鑰）。</li>
+                    <li>清空 <code>Code.gs</code>，按下方「<strong>📋 一鍵複製 GAS 腳本 v1.0.10</strong>」貼上並按 Ctrl+S 存檔（已自動帶入密鑰）。</li>
                     <li>右上「<strong>部署 → 管理部署作業 → 點鉛筆編輯 → 版本選「建立新版本」→ 部署</strong>」（初次選「新增部署作業 → 網頁應用程式 → 執行身分：我／所有人」）。</li>
                     <li>回到上方按「<strong>儲存執行</strong>」，顯示已連線即可使用！</li>
                   </ol>
                 </div>
                 <button id="btn-copy-gas" type="button" class="btn btn-primary crm-copy-pill">
-                  📋 一鍵複製 GAS 腳本 v1.0.9（自動帶入密鑰）
+                  📋 一鍵複製 GAS 腳本 v1.0.10（自動帶入密鑰）
                 </button>
                 <pre id="gas-code-preview" class="code-preview crm-code-preview"></pre>
               </div>
@@ -470,7 +482,7 @@
           </div>
 
           <div class="crm-footer-meta">
-            <span class="muted-meta">v1.0.9</span>
+            <span class="muted-meta">v1.0.10</span>
           </div>
         </div>
       </div>

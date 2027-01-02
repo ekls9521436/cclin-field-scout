@@ -1,5 +1,5 @@
 /* =========================================================
-   cclin-field-scout (外勤隨手拍) v1.0.9
+   cclin-field-scout (C.C.LIN.外勤隨手拍募集系統) v1.0.10
    純前端 PWA 核心邏輯（秒開秒退・雙軌縮圖・預載分頁 7+3・簡易密碼鎖）
    ========================================================= */
 
@@ -12,7 +12,7 @@
   const PAGE_SIZE = 7;               // 每頁顯示 7 筆
   const LOOKAHEAD = 3;               // 預載下一頁前 3 筆
   const FETCH_CHUNK = 7;             // 往後翻頁時每次向雲端補 7 筆
-  // 簡易密碼鎖（僅防誤開；真正保護雲端資料仍靠 GAS SECRET_TOKEN）。空字串＝停用
+  // 簡易操作鎖（僅防誤開；真正保護雲端資料仍靠 GAS SECRET_TOKEN）。空字串＝停用
   const SCOUT_GATE_SHA256 = 'a10e2e90726d2a32bec26c70e04dabc5c91c3d6cbe34430aea1580c2b0100906';
   const GATE_TRUSTED_KEY = 'cclin_scout_device_trusted';
   const GATE_SESSION_KEY = 'cclin_scout_session_unlocked';
@@ -542,8 +542,16 @@
     fillIfBetter('brand', ai.brand);
     fillIfBetter('contact', ai.contact);
     fillIfBetter('phone', ai.phone);
-    fillIfBetter('locationClue', incomingAddr);
-    fillIfBetter('roadName', incomingRoad);
+    if (mission.locationSource !== 'manual') {
+      const beforeLoc = String(mission.locationClue || '').trim();
+      const beforeRoad = String(mission.roadName || '').trim();
+      fillIfBetter('locationClue', incomingAddr);
+      fillIfBetter('roadName', incomingRoad);
+      if ((incomingAddr && !beforeLoc) || (incomingRoad && !beforeRoad)) {
+        mission.locationSource = 'photo';
+        mission.primaryLocation = mission.locationClue || mission.roadName || mission.primaryLocation || '';
+      }
+    }
 
     if (ai.rawText && String(ai.rawText).trim()) {
       const existingRaw = String(mission.rawText || '').trim();
@@ -602,11 +610,19 @@
       draftBanner.classList.add('hidden');
     }
 
-    // Queue banner
+    // Queue banner + 容量監控
     const qBanner = $('banner-queue');
     if (state.queue.length > 0) {
       qBanner.classList.remove('hidden');
       $('queue-count').textContent = String(state.queue.length);
+      const qBytes = estimateQueueBytes(state.queue);
+      const sizeStr = qBytes >= 1024 * 1024
+        ? `${(qBytes / (1024 * 1024)).toFixed(1)} MB`
+        : `${Math.max(1, Math.round(qBytes / 1024))} KB`;
+      if ($('queue-size-text')) $('queue-size-text').textContent = `約 ${sizeStr}`;
+      if ($('queue-warn-text')) {
+        $('queue-warn-text').classList.toggle('hidden', !(state.queue.length > 5 || qBytes > 8 * 1024 * 1024));
+      }
     } else {
       qBanner.classList.add('hidden');
     }
@@ -807,8 +823,46 @@
 
     // 情境觀察與切入點卡片
     const signals = Array.isArray(m.sceneSignals) ? m.sceneSignals : [];
-    const hasScene = signals.length > 0 || Boolean((m.agentAngle || '').trim()) || Boolean((m.nextCheck || '').trim());
+    const fa = (m.fieldAnalysis && typeof m.fieldAnalysis === 'object') ? m.fieldAnalysis : null;
+    const hasFa = Boolean(fa && (fa.analysisStatus || fa.discovery || (fa.facts && fa.facts.length) || (fa.leads && fa.leads.length)));
+    const hasScene = signals.length > 0 || hasFa || Boolean((m.agentAngle || '').trim()) || Boolean((m.nextCheck || '').trim());
     $('scene-insight-card').classList.toggle('hidden', !hasScene);
+    const faBox = $('field-analysis-box');
+    if (faBox) {
+      if (hasFa) {
+        let html = '';
+        if (fa.analysisStatus === 'failed') {
+          html += `<div class="fa-sec"><span class="fa-badge fa-badge-warn">整包 AI 分析失敗（不影響歸檔）</span></div>`;
+        } else {
+          if (fa.discovery) {
+            html += `<div class="fa-sec"><strong>整組發現：</strong>${escapeHtml(fa.discovery)}</div>`;
+          }
+          if (Array.isArray(fa.facts) && fa.facts.length > 0) {
+            html += `<div class="fa-sec"><span class="fa-badge fa-badge-fact">現場事實</span>${fa.facts.map((f) => {
+              const pids = Array.isArray(f.photoIds) && f.photoIds.length ? ` [${f.photoIds.join(', ')}]` : '';
+              return escapeHtml((f.content || '') + pids);
+            }).join('；')}</div>`;
+          }
+          if (Array.isArray(fa.leads) && fa.leads.length > 0) {
+            html += `<div class="fa-sec"><span class="fa-badge fa-badge-lead">初步線索（推論）</span>${fa.leads.map((l) => {
+              const pids = Array.isArray(l.photoIds) && l.photoIds.length ? ` [${l.photoIds.join(', ')}]` : '';
+              return escapeHtml((l.content || '') + pids);
+            }).join('；')}</div>`;
+          }
+          if (Array.isArray(fa.toVerify) && fa.toVerify.length > 0) {
+            html += `<div class="fa-sec"><strong>待查證：</strong>${escapeHtml(fa.toVerify.join('；'))}</div>`;
+          }
+          if (Array.isArray(fa.suggestedActions) && fa.suggestedActions.length > 0) {
+            html += `<div class="fa-sec"><strong>建議行動：</strong>${escapeHtml(fa.suggestedActions.join('；'))}</div>`;
+          }
+        }
+        faBox.innerHTML = html;
+        faBox.classList.toggle('hidden', !html);
+      } else {
+        faBox.innerHTML = '';
+        faBox.classList.add('hidden');
+      }
+    }
     $('scene-signals-list').innerHTML = signals
       .map((s) => `<span class="signal-chip">${escapeHtml(s)}</span>`)
       .join('');
@@ -1039,6 +1093,11 @@
     m.rawText = $('field-rawtext').value.trim();
     m.locationClue = $('field-location').value.trim();
     m.roadName = $('field-road').value.trim();
+    if (m.locationSource === 'manual') {
+      m.primaryLocation = m.locationClue || m.roadName || m.geocodedAddress || '';
+    } else if (!m.primaryLocation) {
+      m.primaryLocation = m.locationClue || m.roadName || m.geocodedAddress || '';
+    }
     const rawNote = $('field-note').value.trim();
     const notePlaceholder = $('field-note').getAttribute('placeholder') || '';
     m.fieldNote = (rawNote && rawNote === notePlaceholder) ? '' : rawNote;
@@ -1066,6 +1125,7 @@
           lng: Number(pos.coords.longitude.toFixed(6)),
           accuracy: Math.round(pos.coords.accuracy || 0)
         };
+        targetMission.gpsLocation = targetMission.gps;
         if (state.activeMission && state.activeMission.id === targetMission.id) {
           renderMissionDetail();
         }
@@ -1104,8 +1164,15 @@
         lng: mission.gps.lng
       }, 20000);
       mission.geocodedAddress = res.address || '';
-      if (!mission.roadName && res.roadName) {
-        mission.roadName = res.roadName;
+      // 位址優先權：人工 / 照片辨識優先，無明確地點時才以 GPS 反查作為主要位置
+      if (mission.locationSource !== 'manual' && mission.locationSource !== 'photo') {
+        if (!mission.roadName && res.roadName) {
+          mission.roadName = res.roadName;
+        }
+        if (!mission.locationClue && !mission.roadName && res.address) {
+          mission.primaryLocation = res.address;
+          mission.locationSource = 'gps';
+        }
       }
       renderMissionDetail();
       await persistDraft();
@@ -1140,6 +1207,10 @@
       rawText: '',
       locationClue: '',
       roadName: '',
+      primaryLocation: '',
+      locationSource: '',
+      locationVerified: false,
+      gpsLocation: null,
       geocodedAddress: '',
       fieldNote: '',
       gps: null,
@@ -1194,12 +1265,16 @@
         setBusy(true, '壓縮照片中...', '1024px / JPEG 74%');
         const compressed = await compressImage(file);
 
+        const nextPid = 'P' + String(targetMission.photos.length + 1).padStart(3, '0');
         const photoObj = {
           id: 'ph_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 5),
+          photoId: nextPid,
           role: '看板',
           clarity: 'clear',
           clarityNote: '',
           sizeKB: compressed.sizeKB,
+          uploadStatus: 'local',
+          uploadedAt: '',
           mimeType: compressed.mimeType,
           base64: compressed.base64,
           dataUrl: compressed.base64,
@@ -1210,32 +1285,13 @@
         targetMission.photos.push(photoObj);
         if (state.isDraftMode) await persistDraft();
 
-        // 即時 AI 判讀並合併
+        // 第一階段：純單張照片即時辨識（不帶入草稿合併）
         if (isLiveMode()) {
-          setBusy(true, 'AI 判讀中...', `已壓縮 ${compressed.sizeKB} KB，送往 Gemini 辨識並合併`);
+          setBusy(true, '單張 AI 檢查中...', `已壓縮 ${compressed.sizeKB} KB，檢查清晰度與當張內容`);
           try {
             const aiResp = await callGas('analyzePhoto', {
               imageBase64: compressed.base64,
-              mimeType: compressed.mimeType,
-              existing: {
-                type: targetMission.sourceType || targetMission.type || '',
-                sourceType: targetMission.sourceType || targetMission.type || '',
-                brand: targetMission.brand || '',
-                contact: targetMission.contact || '',
-                phone: targetMission.phone || '',
-                rawText: targetMission.rawText || '',
-                addressOrIntersection: targetMission.locationClue || targetMission.addressOrIntersection || '',
-                locationClue: targetMission.locationClue || targetMission.addressOrIntersection || '',
-                road: targetMission.roadName || targetMission.road || '',
-                roadName: targetMission.roadName || targetMission.road || '',
-                geocodedAddress: targetMission.geocodedAddress || '',
-                note: targetMission.fieldNote || targetMission.note || '',
-                fieldNote: targetMission.fieldNote || targetMission.note || '',
-                sceneSignals: targetMission.sceneSignals || [],
-                agentAngle: targetMission.agentAngle || '',
-                nextCheck: targetMission.nextCheck || '',
-                photoRoles: targetMission.photos.map((p) => p.role)
-              }
+              mimeType: compressed.mimeType
             }, 65000);
             mergeAiResult(targetMission, photoObj, aiResp.result);
             showToast(`已辨識【${photoObj.role}】(${compressed.sizeKB}KB)`, 'ok');
@@ -1271,10 +1327,12 @@
             const addResp = await callGas('addPhotosToMission', {
               id: targetMission.id,
               photos: [{
+                photoId: photoObj.photoId || '',
                 role: photoObj.role || '其他',
                 clarity: photoObj.clarity || 'clear',
                 clarityNote: photoObj.clarityNote || '',
                 sizeKB: photoObj.sizeKB || 0,
+                uploadStatus: 'uploading',
                 mimeType: photoObj.mimeType || 'image/jpeg',
                 capturedAt: photoObj.capturedAt,
                 microThumb: photoObj.microThumb || photoObj.thumbUrl || '',
@@ -1385,11 +1443,13 @@
     const thumb = (m.photos[0] && m.photos[0].thumbUrl) || '';
 
     // 準備打包資料（分開傳 photos，不將 Base64 寫入 _missions_index.json）
-    const photosPayload = m.photos.map((p) => ({
+    const photosPayload = m.photos.map((p, idx) => ({
+      photoId: p.photoId || ('P' + String(idx + 1).padStart(3, '0')),
       role: p.role || '其他',
       clarity: p.clarity || 'clear',
       clarityNote: p.clarityNote || '',
       sizeKB: p.sizeKB || 0,
+      uploadStatus: 'uploading',
       mimeType: p.mimeType || 'image/jpeg',
       capturedAt: p.capturedAt || '',
       microThumb: p.microThumb || p.thumbUrl || '',
@@ -1409,6 +1469,10 @@
       roadName: m.roadName || '',
       addressOrIntersection: m.locationClue || '',
       locationClue: m.locationClue || '',
+      primaryLocation: m.primaryLocation || m.locationClue || m.roadName || m.geocodedAddress || '',
+      locationSource: m.locationSource || (m.locationClue || m.roadName ? 'photo' : (m.geocodedAddress ? 'gps' : '')),
+      locationVerified: Boolean(m.locationVerified),
+      gpsLocation: m.gpsLocation || m.gps || null,
       geocodedAddress: m.geocodedAddress || '',
       note: m.fieldNote || '',
       fieldNote: m.fieldNote || '',
@@ -1426,6 +1490,37 @@
     };
 
     if (isLiveMode()) {
+      // 第二階段：結束任務整包情報分析（設 18 秒逾時，失敗或逾時仍照常歸檔）
+      if (photosPayload.length > 0) {
+        setBusy(true, '整包情報分析中...', `彙整 ${photosPayload.length} 張照片的事實與待查證重點`);
+        try {
+          const faResp = await callGas('analyzeMission', {
+            mission: cleanMissionMeta,
+            photos: photosPayload
+          }, 18000);
+          if (faResp && faResp.ok && faResp.fieldAnalysis) {
+            cleanMissionMeta.fieldAnalysis = faResp.fieldAnalysis;
+            if (!cleanMissionMeta.agentAngle && faResp.fieldAnalysis.discovery) {
+              cleanMissionMeta.agentAngle = faResp.fieldAnalysis.discovery;
+            }
+            if (!cleanMissionMeta.nextCheck && Array.isArray(faResp.fieldAnalysis.toVerify) && faResp.fieldAnalysis.toVerify.length > 0) {
+              cleanMissionMeta.nextCheck = faResp.fieldAnalysis.toVerify.slice(0, 2).join('；');
+            }
+          } else {
+            cleanMissionMeta.fieldAnalysis = {
+              facts: [], leads: [], toVerify: [], discovery: '', suggestedActions: [],
+              analysisStatus: 'failed',
+              analyzedAt: new Date().toISOString()
+            };
+          }
+        } catch (_) {
+          cleanMissionMeta.fieldAnalysis = {
+            facts: [], leads: [], toVerify: [], discovery: '', suggestedActions: [],
+            analysisStatus: 'failed',
+            analyzedAt: new Date().toISOString()
+          };
+        }
+      }
       setBusy(true, '打包歸檔至 Google 硬碟...', `正在上傳 ${photosPayload.length} 張壓縮照片與任務摘要`);
       try {
         const res = await callGas('archiveMission', {
@@ -1508,7 +1603,11 @@
           photos: item.photos
         }, 60000);
         if (item.thumbUrl) await dbSet('thumbs', res.mission.id, item.thumbUrl);
-        state.missions.unshift(res.mission); state.total = (state.total || 0) + 1;
+        const alreadyExists = state.missions.some((x) => x.id === res.mission.id);
+        if (!res.deduplicated && !alreadyExists) {
+          state.missions.unshift(res.mission);
+          state.total = (state.total || 0) + 1;
+        }
         okCount++;
       } catch (err) {
         item.lastError = err.message;
@@ -1535,6 +1634,96 @@
     }
   }
 
+  function estimateQueueBytes(queue) {
+    try {
+      return new Blob([JSON.stringify(queue || [])]).size;
+    } catch (_) {
+      return JSON.stringify(queue || []).length;
+    }
+  }
+
+  function exportQueueBackup() {
+    if (!state.queue || state.queue.length === 0) {
+      showToast('目前沒有待上傳任務可匯出', 'warn');
+      return;
+    }
+    const payload = {
+      app: 'C.C.LIN.外勤隨手拍募集系統',
+      schemaVersion: '1.0.10',
+      exportedAt: new Date().toISOString(),
+      items: state.queue
+    };
+    const jsonText = JSON.stringify(payload, null, 2);
+    const blob = new Blob([jsonText], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `cclin-scout-queue-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast('已匯出待上傳備份（含照片／GPS／電話，請妥善保存勿外流）', 'ok');
+  }
+
+  async function importQueueBackup(file) {
+    if (!file) return;
+    if (file.size > 25 * 1024 * 1024) {
+      showToast('備份檔超過 25 MB 上限，請分批匯入以免瀏覽器當機', 'err');
+      return;
+    }
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const items = Array.isArray(parsed && parsed.items) ? parsed.items : [];
+      if (items.length === 0) {
+        showToast('備份檔格式不符或沒有任務資料', 'err');
+        return;
+      }
+
+      const existingIds = new Set([
+        ...state.queue.map((q) => q.mission && q.mission.id).filter(Boolean),
+        ...state.missions.map((m) => m.id).filter(Boolean)
+      ]);
+
+      const toAdd = [];
+      let skippedDup = 0;
+      let invalidCount = 0;
+
+      for (const item of items) {
+        const m = item && item.mission;
+        const photos = item && Array.isArray(item.photos) ? item.photos : null;
+        if (!m || !m.id || !photos) { invalidCount++; continue; }
+        const photosOk = photos.every((ph) => ph && typeof ph.base64 === 'string' && ph.base64.length > 20);
+        if (!photosOk) { invalidCount++; continue; }
+        if (existingIds.has(m.id)) { skippedDup++; continue; }
+        existingIds.add(m.id);
+        toAdd.push(item);
+      }
+
+      if (toAdd.length === 0) {
+        showToast(`檢查完成：略過重複 ${skippedDup} 筆、無效 ${invalidCount} 筆，無新任務可匯入`, 'warn');
+        return;
+      }
+
+      const ok = confirm(
+        `備份檢查完成（含完整照片資料）：\n` +
+        `• 可匯入新任務：${toAdd.length} 筆\n` +
+        `• 略過重複 ID：${skippedDup} 筆\n` +
+        (invalidCount > 0 ? `• 略過不完整項目：${invalidCount} 筆\n` : '') +
+        `\n確定寫入本機待上傳佇列嗎？`
+      );
+      if (!ok) return;
+
+      state.queue = state.queue.concat(toAdd);
+      await dbSet('kv', 'queue', state.queue);
+      renderHome();
+      showToast(`已還原 ${toAdd.length} 筆待上傳任務（略過重複 ${skippedDup} 筆）`, 'ok');
+    } catch (err) {
+      showToast('匯入失敗：JSON 解析錯誤或檔案損毀', 'err');
+    }
+  }
+
   async function saveArchivedMissionUpdates(silent = true, explicitMission = null) {
     const m = explicitMission || state.activeMission;
     if (!m || (!explicitMission && state.isDraftMode)) return;
@@ -1552,6 +1741,10 @@
       roadName: m.roadName || m.road || '',
       addressOrIntersection: m.locationClue || m.addressOrIntersection || '',
       locationClue: m.locationClue || m.addressOrIntersection || '',
+      primaryLocation: m.primaryLocation || m.locationClue || m.roadName || m.geocodedAddress || '',
+      locationSource: m.locationSource || '',
+      locationVerified: Boolean(m.locationVerified),
+      gpsLocation: m.gpsLocation || m.gps || null,
       geocodedAddress: m.geocodedAddress,
       note: m.fieldNote || m.note || '',
       fieldNote: m.fieldNote || m.note || '',
@@ -1832,6 +2025,16 @@
     $('btn-start-mission').addEventListener('click', startNewMission);
     $('banner-draft').addEventListener('click', openDraftMission);
     $('btn-retry-queue').addEventListener('click', retryUploadQueue);
+    if ($('btn-export-queue')) $('btn-export-queue').addEventListener('click', exportQueueBackup);
+    if ($('btn-import-queue')) $('btn-import-queue').addEventListener('click', () => $('input-import-queue').click());
+    if ($('btn-import-queue-settings')) $('btn-import-queue-settings').addEventListener('click', () => { closeModal('modal-settings'); $('input-import-queue').click(); });
+    if ($('input-import-queue')) {
+      $('input-import-queue').addEventListener('change', async (e) => {
+        const f = e.target.files && e.target.files[0];
+        if (f) await importQueueBackup(f);
+        e.target.value = '';
+      });
+    }
     $('btn-refresh-list').addEventListener('click', () => loadMissions(true));
     $('btn-open-settings').addEventListener('click', openSettingsModal);
     $('btn-conn-badge').addEventListener('click', openSettingsModal);
@@ -1964,6 +2167,10 @@
     fieldIds.forEach((fid) => {
       const el = $(fid);
       el.addEventListener('input', () => {
+        if ((fid === 'field-location' || fid === 'field-road') && state.activeMission) {
+          state.activeMission.locationSource = 'manual';
+          state.activeMission.locationVerified = true;
+        }
         syncFormToActiveMission();
         clearTimeout(saveDebounce);
         saveDebounce = setTimeout(() => {
@@ -2001,6 +2208,10 @@
       $('field-location').value = desc;
       if (!$('field-road').value.trim()) {
         $('field-road').value = a || b;
+      }
+      if (state.activeMission) {
+        state.activeMission.locationSource = 'manual';
+        state.activeMission.locationVerified = true;
       }
       syncFormToActiveMission();
       if (state.isDraftMode) await persistDraft();
