@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="robots" content="noindex, nofollow, noarchive, nosnippet" />
   <meta name="theme-color" content="#006837" />
   <meta name="description" content="C.C.LIN 外勤隨手拍：房仲外勤即時拍照 AI 辨識、3 燈號缺漏補拍引導與 Google 硬碟歸檔 PWA。" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -234,7 +235,7 @@
         <section class="card section-card">
           <div class="section-head">
             <h3>辨識與手改欄位</h3>
-            <span class="muted-meta">可隨時手動修正</span>
+            <button id="btn-update-fields" type="button" class="btn btn-primary btn-sm">更新</button>
           </div>
 
           <div class="field-group">
@@ -405,6 +406,63 @@
         <div class="modal-foot">
           <button type="button" class="btn btn-outline" data-close-modal="modal-intersection">取消</button>
           <button id="btn-apply-intersection" type="button" class="btn btn-primary">套用路口</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- AI Mission Confirm Modal -->
+    <div id="modal-ai-mission-confirm" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ai-confirm-title">
+      <div class="modal-sheet">
+        <div class="modal-head">
+          <h3 id="ai-confirm-title">AI 初級任務組辨識</h3>
+          <button type="button" class="icon-btn" data-close-modal="modal-ai-mission-confirm" aria-label="關閉">✕</button>
+        </div>
+        <div class="modal-body">
+          <p class="ai-confirm-msg">是否進行「AI 初級任務組辨識」（依目前任務組全部資訊判斷，不留歷史紀錄）？</p>
+        </div>
+        <div class="modal-foot ai-modal-foot-col">
+          <button id="btn-ai-confirm-yes" type="button" class="btn btn-primary btn-block">是，進行 AI 辨識</button>
+          <button id="btn-ai-confirm-no" type="button" class="btn btn-outline btn-block">否，直接上傳</button>
+          <button id="btn-ai-confirm-cancel" type="button" class="crm-link-btn ai-cancel-link" data-close-modal="modal-ai-mission-confirm">取消</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- AI Mission Review & Fine-tune Modal -->
+    <div id="modal-ai-mission-review" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ai-review-title">
+      <div class="modal-sheet modal-sheet-tall">
+        <div class="modal-head">
+          <h3 id="ai-review-title">AI 初級任務組判斷結果（可微調）</h3>
+          <button type="button" class="icon-btn" data-close-modal="modal-ai-mission-review" aria-label="關閉">✕</button>
+        </div>
+        <div class="modal-body">
+          <div id="ai-review-error-banner" class="ai-review-warn hidden"></div>
+          <p class="helper-note">以下為依目前任務組全部資訊整合之判斷結果，確認或微調後將覆蓋寫入（不留歷史辨識紀錄）。</p>
+          <div class="field-group">
+            <label for="ai-rev-discovery" class="field-label">整組發現</label>
+            <textarea id="ai-rev-discovery" rows="2" placeholder="這組任務帶來的核心觀察摘要"></textarea>
+          </div>
+          <div class="field-group">
+            <label for="ai-rev-facts" class="field-label">現場事實（每行一項，可保留 [P001] 照片編號）</label>
+            <textarea id="ai-rev-facts" rows="3" placeholder="僅列畫面或欄位中看得到的事實"></textarea>
+          </div>
+          <div class="field-group">
+            <label for="ai-rev-leads" class="field-label">初步線索（推論・每行一項）</label>
+            <textarea id="ai-rev-leads" rows="2" placeholder="開發角度的初步觀察推論"></textarea>
+          </div>
+          <div class="field-group">
+            <label for="ai-rev-verify" class="field-label">待查證事項（每行一項）</label>
+            <textarea id="ai-rev-verify" rows="2" placeholder="回辦公室／CRM 待查證項目"></textarea>
+          </div>
+          <div class="field-group">
+            <label for="ai-rev-actions" class="field-label">建議後續行動（每行一項）</label>
+            <textarea id="ai-rev-actions" rows="2" placeholder="CRM 可執行查證方向"></textarea>
+          </div>
+        </div>
+        <div class="modal-foot ai-modal-foot-col">
+          <button id="btn-ai-review-apply" type="button" class="btn btn-primary btn-block">確認並上傳</button>
+          <button id="btn-ai-review-skip" type="button" class="btn btn-outline btn-block">略過 AI 結果直接上傳</button>
+          <button id="btn-ai-review-cancel" type="button" class="crm-link-btn ai-cancel-link" data-close-modal="modal-ai-mission-review">取消</button>
         </div>
       </div>
     </div>

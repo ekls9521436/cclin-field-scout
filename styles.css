@@ -2223,3 +2223,12 @@ html.scout-locked body { background: #f4f7f5; }
 .fa-badge-fact { background: #dcfce7; color: #166534; }
 .fa-badge-lead { background: #fef3c7; color: #92400e; }
 .fa-badge-warn { background: #fee2e2; color: #991b1b; }
+#btn-update-fields { min-width: 68px; }
+#btn-update-fields.is-dirty { box-shadow: 0 0 0 3px rgba(0, 104, 55, 0.22); }
+.ai-confirm-msg { margin: 4px 0 8px; font-size: 15px; line-height: 1.6; color: #1f2d26; font-weight: 500; }
+.ai-modal-foot-col { display: flex; flex-direction: column; gap: 8px; }
+.ai-cancel-link { align-self: center; padding: 4px 12px; font-size: 13px; color: #6b7a72; }
+.ai-review-warn {
+  margin-bottom: 10px; padding: 10px 12px; border-radius: 10px;
+  background: #fef3c7; border: 1px solid #f59e0b; color: #92400e; font-size: 13px; line-height: 1.5;
+}

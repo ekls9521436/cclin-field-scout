@@ -926,6 +926,7 @@
     // Bottom bars
     $('footer-active').classList.toggle('hidden', !isDraft);
     $('footer-archived').classList.toggle('hidden', isDraft);
+    updateFieldSaveButton();
 
     if (!isDraft) {
       const cleanPhone = String(m.phone || '').replace(/[^\d+]/g, '');
@@ -1082,6 +1083,20 @@
     }
   }
 
+  function updateFieldSaveButton(isSaving = false) {
+    const btn = $('btn-update-fields');
+    if (!btn) return;
+    if (isSaving) {
+      btn.disabled = true;
+      btn.textContent = '更新中…';
+      return;
+    }
+    btn.disabled = false;
+    const hasUnsaved = Boolean(state.detailDirty && !state.isDraftMode);
+    btn.textContent = hasUnsaved ? '更新 ●' : '更新';
+    btn.classList.toggle('is-dirty', hasUnsaved);
+  }
+
   function syncFormToActiveMission() {
     const m = state.activeMission;
     if (!m) return;
@@ -1108,6 +1123,7 @@
     }
     $('mission-head-title').textContent = m.title || m.roadName || '新外勤任務';
     renderLights(m);
+    updateFieldSaveButton();
   }
 
   /* ==================== Actions: GPS & Reverse Geocode ==================== */
@@ -1243,10 +1259,18 @@
     renderMissionDetail();
   }
 
+  function commitActiveToMissions(m) {
+    if (!m || !m.id) return;
+    const idx = state.missions.findIndex((x) => x.id === m.id);
+    const snapshot = JSON.parse(JSON.stringify(m));
+    if (idx !== -1) state.missions[idx] = snapshot;
+    else state.missions.unshift(snapshot);
+  }
+
   async function openArchivedMission(id) {
     const found = state.missions.find((m) => m.id === id);
     if (!found) return;
-    state.activeMission = found;
+    state.activeMission = JSON.parse(JSON.stringify(found));
     state.isDraftMode = false;
     state.detailDirty = false;
     showView('mission');
@@ -1372,9 +1396,11 @@
             photoObj.microThumb = compressed.microThumb;
             if (!targetMission.microThumb) targetMission.microThumb = compressed.microThumb;
             targetMission.photoCount = targetMission.photos.length;
+            commitActiveToMissions(targetMission);
             saveRecent10Cache(state.missions);
             await dbSet('kv', 'cachedLiveMissions', state.missions);
             state.detailDirty = false;
+            updateFieldSaveButton();
             showToast(`已補拍並歸檔至原資料夾（${targetMission.photoCount} 張）`, 'ok');
           } catch (upErr) {
             const msg = String(upErr && upErr.message ? upErr.message : upErr);
@@ -1490,36 +1516,11 @@
     };
 
     if (isLiveMode()) {
-      // 第二階段：結束任務整包情報分析（設 18 秒逾時，失敗或逾時仍照常歸檔）
-      if (photosPayload.length > 0) {
-        setBusy(true, '整包情報分析中...', `彙整 ${photosPayload.length} 張照片的事實與待查證重點`);
-        try {
-          const faResp = await callGas('analyzeMission', {
-            mission: cleanMissionMeta,
-            photos: photosPayload
-          }, 18000);
-          if (faResp && faResp.ok && faResp.fieldAnalysis) {
-            cleanMissionMeta.fieldAnalysis = faResp.fieldAnalysis;
-            if (!cleanMissionMeta.agentAngle && faResp.fieldAnalysis.discovery) {
-              cleanMissionMeta.agentAngle = faResp.fieldAnalysis.discovery;
-            }
-            if (!cleanMissionMeta.nextCheck && Array.isArray(faResp.fieldAnalysis.toVerify) && faResp.fieldAnalysis.toVerify.length > 0) {
-              cleanMissionMeta.nextCheck = faResp.fieldAnalysis.toVerify.slice(0, 2).join('；');
-            }
-          } else {
-            cleanMissionMeta.fieldAnalysis = {
-              facts: [], leads: [], toVerify: [], discovery: '', suggestedActions: [],
-              analysisStatus: 'failed',
-              analyzedAt: new Date().toISOString()
-            };
-          }
-        } catch (_) {
-          cleanMissionMeta.fieldAnalysis = {
-            facts: [], leads: [], toVerify: [], discovery: '', suggestedActions: [],
-            analysisStatus: 'failed',
-            analyzedAt: new Date().toISOString()
-          };
-        }
+      // 上傳前先詢問是否進行「AI 初級任務組辨識」（依目前任務組全部資訊判斷，不留歷史紀錄）
+      const aiFlow = await promptAndMaybeRunMissionAi(cleanMissionMeta, photosPayload);
+      if (!aiFlow.proceed) return;
+      if (aiFlow.applyAi && aiFlow.fieldAnalysis) {
+        applyFieldAnalysisToMission(cleanMissionMeta, aiFlow.fieldAnalysis);
       }
       setBusy(true, '打包歸檔至 Google 硬碟...', `正在上傳 ${photosPayload.length} 張壓縮照片與任務摘要`);
       try {
@@ -1751,23 +1752,33 @@
       sceneSignals: Array.isArray(m.sceneSignals) ? m.sceneSignals : [],
       agentAngle: m.agentAngle || '',
       nextCheck: m.nextCheck || '',
+      fieldAnalysis: (m.fieldAnalysis && typeof m.fieldAnalysis === 'object') ? m.fieldAnalysis : null,
       gps: m.gps,
       status: m.status,
       checks: m.checks,
       missingItems: m.missingItems
     };
 
-    saveRecent10Cache(state.missions);
     if (isLiveMode()) {
       try {
         await callGas('updateMission', { id: m.id, updates }, 25000);
-        if (!silent) showToast('已同步更新至 Google 硬碟', 'ok');
+        commitActiveToMissions(m);
+        saveRecent10Cache(state.missions);
+        await dbSet('kv', 'cachedLiveMissions', state.missions);
+        state.detailDirty = false;
+        updateFieldSaveButton();
+        if (!silent) showToast('已更新並寫回雲端', 'ok');
+        return true;
       } catch (err) {
-        if (!silent) showToast('同步失敗：' + err.message, 'err');
+        if (!silent) showToast('更新失敗：' + err.message, 'err');
+        return false;
       }
     } else {
+      commitActiveToMissions(m);
+      saveRecent10Cache(state.missions);
       await dbSet('kv', 'cachedLiveMissions', state.missions);
-      if (!silent) showToast('請先設定雲端以同步更新', 'warn');
+      if (!silent) showToast('尚未設定雲端，僅更新本機快取', 'warn');
+      return false;
     }
   }
 
@@ -1936,6 +1947,8 @@
 
   /* ==================== Modals ==================== */
   let activeModalId = null;
+  let aiConfirmResolver = null;
+  let aiReviewResolver = null;
 
   function openModal(id) {
     $(id).classList.remove('hidden');
@@ -1958,6 +1971,145 @@
         } catch (_) {}
       }
     }
+    if (id === 'modal-ai-mission-confirm' && aiConfirmResolver) {
+      const fn = aiConfirmResolver;
+      aiConfirmResolver = null;
+      fn('cancel');
+    }
+    if (id === 'modal-ai-mission-review' && aiReviewResolver) {
+      const fn = aiReviewResolver;
+      aiReviewResolver = null;
+      fn({ action: 'cancel' });
+    }
+  }
+
+  function formatAiItemLines(items) {
+    return (Array.isArray(items) ? items : [])
+      .map((it) => {
+        const txt = String((it && it.content) || '').trim();
+        if (!txt) return '';
+        const pids = Array.isArray(it.photoIds) && it.photoIds.length > 0 ? ` [${it.photoIds.join(', ')}]` : '';
+        return txt + pids;
+      })
+      .filter(Boolean)
+      .join('\n');
+  }
+
+  function parseAiItemLines(text, sourceType) {
+    return String(text || '')
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => {
+        const match = line.match(/^(.*?)\s*\[([^\]]+)\]\s*$/);
+        if (match) {
+          const content = match[1].trim();
+          const photoIds = match[2].split(/[,\s、]+/).map((x) => x.trim()).filter(Boolean);
+          return { content: content || line, photoIds, sourceType };
+        }
+        return { content: line, photoIds: [], sourceType };
+      });
+  }
+
+  function parsePlainLines(text) {
+    return String(text || '')
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+  }
+
+  function askAiMissionConfirm() {
+    return new Promise((resolve) => {
+      aiConfirmResolver = resolve;
+      openModal('modal-ai-mission-confirm');
+    });
+  }
+
+  function openAiMissionReviewModal(aiOutcome) {
+    const fa = (aiOutcome && aiOutcome.fieldAnalysis) || {};
+    const warnEl = $('ai-review-error-banner');
+    if (warnEl) {
+      if (!aiOutcome || !aiOutcome.ok) {
+        warnEl.textContent = `AI 辨識未成功（${(aiOutcome && aiOutcome.error) || '連線逾時或失敗'}），仍可直接確認或略過 AI 結果上傳，不影響任務保存。`;
+        warnEl.classList.remove('hidden');
+      } else {
+        warnEl.textContent = '';
+        warnEl.classList.add('hidden');
+      }
+    }
+    $('ai-rev-discovery').value = String(fa.discovery || '');
+    $('ai-rev-facts').value = formatAiItemLines(fa.facts);
+    $('ai-rev-leads').value = formatAiItemLines(fa.leads);
+    $('ai-rev-verify').value = (Array.isArray(fa.toVerify) ? fa.toVerify : []).join('\n');
+    $('ai-rev-actions').value = (Array.isArray(fa.suggestedActions) ? fa.suggestedActions : []).join('\n');
+
+    return new Promise((resolve) => {
+      aiReviewResolver = resolve;
+      openModal('modal-ai-mission-review');
+    });
+  }
+
+  async function runMissionAiAnalysis(missionMeta, photosForAi) {
+    try {
+      const resp = await callGas('analyzeMission', {
+        id: missionMeta.id || '',
+        mission: missionMeta,
+        photos: Array.isArray(photosForAi) ? photosForAi : []
+      }, 22000);
+      if (resp && resp.ok && resp.fieldAnalysis) {
+        return { ok: true, fieldAnalysis: resp.fieldAnalysis };
+      }
+      return {
+        ok: false,
+        error: (resp && resp.error) || 'AI 未回傳有效結果',
+        fieldAnalysis: {
+          facts: [], leads: [], toVerify: [], discovery: '', suggestedActions: [],
+          analysisStatus: 'failed',
+          analyzedAt: new Date().toISOString()
+        }
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error: String((err && err.message) || err),
+        fieldAnalysis: {
+          facts: [], leads: [], toVerify: [], discovery: '', suggestedActions: [],
+          analysisStatus: 'failed',
+          analyzedAt: new Date().toISOString()
+        }
+      };
+    }
+  }
+
+  function applyFieldAnalysisToMission(target, fieldAnalysis) {
+    if (!target || !fieldAnalysis) return;
+    // 僅保留最新一次判斷結果，不保存任何歷史辨識紀錄
+    target.fieldAnalysis = fieldAnalysis;
+    if (fieldAnalysis.discovery) {
+      target.agentAngle = fieldAnalysis.discovery;
+    }
+    if (Array.isArray(fieldAnalysis.toVerify) && fieldAnalysis.toVerify.length > 0) {
+      target.nextCheck = fieldAnalysis.toVerify.slice(0, 2).join('；');
+    }
+  }
+
+  async function promptAndMaybeRunMissionAi(missionMeta, photosForAi) {
+    const choice = await askAiMissionConfirm();
+    if (choice === 'cancel') return { proceed: false, applyAi: false };
+    if (choice === 'no') return { proceed: true, applyAi: false };
+
+    setBusy(true, 'AI 初級任務組辨識中...', '依目前任務組全部資訊整合判斷（不留歷史紀錄）');
+    let aiOutcome;
+    try {
+      aiOutcome = await runMissionAiAnalysis(missionMeta, photosForAi);
+    } finally {
+      setBusy(false);
+    }
+
+    const rev = await openAiMissionReviewModal(aiOutcome);
+    if (rev.action === 'cancel') return { proceed: false, applyAi: false };
+    if (rev.action === 'skip') return { proceed: true, applyAi: false };
+    return { proceed: true, applyAi: true, fieldAnalysis: rev.fieldAnalysis };
   }
 
   function openIntersectionModal() {
@@ -2072,37 +2224,20 @@
       openArchivedMission(card.dataset.openMission);
     });
 
-    // Detail Header（立即切頁、零等待；僅有變更時於背景非同步同步）
+    // Detail Header（立即切頁、零等待；已歸檔任務修改需點「更新」按鈕才上傳雲端）
     $('btn-back-home').addEventListener('click', () => {
       const wasDraft = state.isDraftMode;
       const wasDirty = state.detailDirty;
-      const target = state.activeMission;
 
-      if (wasDraft) {
-        if (wasDirty) {
-          syncFormToActiveMission();
-          persistDraft();
-        }
-      } else if (wasDirty && target) {
+      if (wasDraft && wasDirty) {
         syncFormToActiveMission();
-        saveRecent10Cache(state.missions);
-        dbSet('kv', 'cachedLiveMissions', state.missions);
+        persistDraft();
       }
 
-      // 立即切換回首頁並渲染本機快取（絕不 await GAS API）
+      // 立即切換回首頁並渲染本機快取（絕不自動上傳或 await GAS API）
       state.detailDirty = false;
       showView('home');
       renderHome();
-
-      // 若已歸檔且有變更，於背景非同步同步至 Google 硬碟
-      if (!wasDraft && wasDirty && target && isLiveMode()) {
-        state.isSyncingBg = true;
-        renderHome();
-        saveArchivedMissionUpdates(true, target).finally(() => {
-          state.isSyncingBg = false;
-          renderHome();
-        });
-      }
     });
 
     // Photo capture & gallery
@@ -2145,19 +2280,102 @@
       if (act === 'focus-note') $('field-note').focus();
     });
 
-    // Source type chips
+    // Explicit "更新" button for manual field edits（先詢問是否進行 AI 初級任務組辨識，再寫回雲端 _missions_index.json）
+    $('btn-update-fields').addEventListener('click', async () => {
+      if (!state.activeMission) return;
+      if (state.isDraftMode) {
+        syncFormToActiveMission();
+        await persistDraft();
+        state.detailDirty = false;
+        updateFieldSaveButton();
+        showToast('已暫存修改（結束任務歸檔時會整包寫入雲端）', 'ok');
+        return;
+      }
+
+      syncFormToActiveMission();
+      const m = state.activeMission;
+
+      if (isLiveMode()) {
+        const photosForAi = (Array.isArray(m.photos) ? m.photos : []).map((p, idx) => ({
+          photoId: p.photoId || ('P' + String(idx + 1).padStart(3, '0')),
+          fileId: p.fileId || '',
+          role: p.role || '其他',
+          clarity: p.clarity || 'clear',
+          capturedAt: p.capturedAt || ''
+        }));
+        const aiFlow = await promptAndMaybeRunMissionAi(m, photosForAi);
+        if (!aiFlow.proceed) return;
+        if (aiFlow.applyAi && aiFlow.fieldAnalysis) {
+          applyFieldAnalysisToMission(m, aiFlow.fieldAnalysis);
+        }
+      }
+
+      updateFieldSaveButton(true);
+      try {
+        const ok = await saveArchivedMissionUpdates(false);
+        if (ok && state.activeMission && state.activeMission.id === m.id) {
+          renderMissionDetail();
+        }
+      } finally {
+        updateFieldSaveButton(false);
+      }
+    });
+
+    // AI Mission Confirm & Review modal actions
+    $('btn-ai-confirm-yes').addEventListener('click', () => {
+      const fn = aiConfirmResolver;
+      aiConfirmResolver = null;
+      closeModal('modal-ai-mission-confirm');
+      if (fn) fn('yes');
+    });
+    $('btn-ai-confirm-no').addEventListener('click', () => {
+      const fn = aiConfirmResolver;
+      aiConfirmResolver = null;
+      closeModal('modal-ai-mission-confirm');
+      if (fn) fn('no');
+    });
+    $('btn-ai-review-apply').addEventListener('click', () => {
+      const discovery = $('ai-rev-discovery').value.trim();
+      const facts = parseAiItemLines($('ai-rev-facts').value, 'observed');
+      const leads = parseAiItemLines($('ai-rev-leads').value, 'inferred');
+      const toVerify = parsePlainLines($('ai-rev-verify').value);
+      const suggestedActions = parsePlainLines($('ai-rev-actions').value);
+      const hasAny = Boolean(discovery || facts.length || leads.length || toVerify.length || suggestedActions.length);
+      const fieldAnalysis = {
+        facts,
+        leads,
+        toVerify,
+        discovery,
+        suggestedActions,
+        analysisStatus: hasAny ? 'completed' : 'failed',
+        analyzedAt: new Date().toISOString()
+      };
+      const fn = aiReviewResolver;
+      aiReviewResolver = null;
+      closeModal('modal-ai-mission-review');
+      if (fn) fn({ action: 'apply', fieldAnalysis });
+    });
+    $('btn-ai-review-skip').addEventListener('click', () => {
+      const fn = aiReviewResolver;
+      aiReviewResolver = null;
+      closeModal('modal-ai-mission-review');
+      if (fn) fn({ action: 'skip' });
+    });
+
+    // Source type chips（已歸檔任務僅先改本機表單狀態，點「更新」才上傳雲端）
     $('source-type-chips').addEventListener('click', async (e) => {
       const chip = e.target.closest('.choice-chip');
       if (!chip || !state.activeMission) return;
       state.activeMission.sourceType = chip.dataset.value;
+      state.detailDirty = true;
       document.querySelectorAll('#source-type-chips .choice-chip').forEach((c) => {
         c.classList.toggle('active', c === chip);
       });
       if (state.isDraftMode) await persistDraft();
-      else saveArchivedMissionUpdates(true);
+      else updateFieldSaveButton();
     });
 
-    // Editable fields autosave
+    // Editable fields（草稿模式自動本機暫存；已歸檔模式不自動上傳，需點「更新」按鈕）
     const fieldIds = [
       'field-title', 'field-brand', 'field-contact', 'field-phone',
       'field-rawtext', 'field-location', 'field-road', 'field-note',
@@ -2172,16 +2390,14 @@
           state.activeMission.locationVerified = true;
         }
         syncFormToActiveMission();
-        clearTimeout(saveDebounce);
-        saveDebounce = setTimeout(() => {
-          if (state.isDraftMode) persistDraft();
-          else saveArchivedMissionUpdates(true);
-        }, 450);
+        if (state.isDraftMode) {
+          clearTimeout(saveDebounce);
+          saveDebounce = setTimeout(() => persistDraft(), 450);
+        }
       });
       el.addEventListener('change', () => {
         syncFormToActiveMission();
         if (state.isDraftMode) persistDraft();
-        else saveArchivedMissionUpdates(true);
       });
     });
 
@@ -2214,10 +2430,13 @@
         state.activeMission.locationVerified = true;
       }
       syncFormToActiveMission();
-      if (state.isDraftMode) await persistDraft();
-      else await saveArchivedMissionUpdates(true);
+      if (state.isDraftMode) {
+        await persistDraft();
+        showToast('已套用路口資訊', 'ok');
+      } else {
+        showToast('已套用路口資訊（請點「更新」同步至雲端）', 'ok');
+      }
       closeModal('modal-intersection');
-      showToast('已套用路口資訊', 'ok');
     });
 
     // Bottom bar: active

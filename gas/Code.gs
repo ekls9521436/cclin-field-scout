@@ -625,11 +625,28 @@ function handleAnalyzeMission_(body, cfg) {
 
   var mission = body.mission || {};
   var photos = Array.isArray(body.photos) ? body.photos : [];
-  if (photos.length === 0) {
-    return { ok: false, analysisStatus: 'failed', error: '缺少任務照片，無法進行整包分析。' };
-  }
   if (photos.length > MAX_PHOTOS_PER_MISSION) {
     return { ok: false, analysisStatus: 'failed', error: '照片數量超過上限（最多 ' + MAX_PHOTOS_PER_MISSION + ' 張）。' };
+  }
+
+  // 若為已歸檔任務更新（前端僅帶 fileId 無 base64），從索引驗證歸屬後由 Drive 讀取照片
+  var needsDriveLookup = photos.some(function (p) { return p && !p.base64 && p.fileId; });
+  var ownerMission = null;
+  if (needsDriveLookup) {
+    var targetId = String(body.id || mission.id || mission.missionId || '').trim();
+    if (targetId) {
+      try {
+        var root = getOrCreateRootFolder_(cfg.rootFolderName);
+        var idxObj = readIndex_(root);
+        var list = idxObj.data.missions || [];
+        for (var mi = 0; mi < list.length; mi++) {
+          if (list[mi].id === targetId || list[mi].missionId === targetId) {
+            ownerMission = list[mi];
+            break;
+          }
+        }
+      } catch (e) {}
+    }
   }
 
   var validPhotoIds = [];
@@ -639,47 +656,89 @@ function handleAnalyzeMission_(body, cfg) {
   for (var i = 0; i < photos.length; i++) {
     var p = photos[i] || {};
     var pid = String(p.photoId || ('P' + ('000' + (i + 1)).slice(-3)));
-    var check = validatePhotoBase64_(p.base64, MAX_PHOTO_BYTES);
-    if (!check.ok) {
-      return { ok: false, analysisStatus: 'failed', error: pid + ' ' + check.error };
-    }
-    validPhotoIds.push(pid);
-    photoManifest.push({
-      photoId: pid,
-      role: p.role || '其他',
-      clarity: p.clarity || 'clear',
-      capturedAt: p.capturedAt || ''
-    });
-    parts.push({
-      inline_data: {
-        mime_type: String(p.mimeType || 'image/jpeg'),
-        data: check.b64
+    var inlineB64 = '';
+    var inlineMime = String(p.mimeType || 'image/jpeg');
+
+    if (p.base64) {
+      var check = validatePhotoBase64_(p.base64, MAX_PHOTO_BYTES);
+      if (!check.ok) {
+        return { ok: false, analysisStatus: 'failed', error: pid + ' ' + check.error };
       }
-    });
+      inlineB64 = check.b64;
+    } else if (p.fileId && ownerMission && ownerMission.folderId) {
+      var fid = String(p.fileId).trim();
+      var inList = (ownerMission.photos || []).some(function (ph) { return ph && ph.fileId === fid; });
+      if (inList) {
+        try {
+          var df = DriveApp.getFileById(fid);
+          if (df && !df.isTrashed() && isFileInFolder_(df, ownerMission.folderId)) {
+            var blob = df.getBlob();
+            var bytes = blob.getBytes();
+            if (bytes.length <= MAX_PHOTO_BYTES) {
+              inlineB64 = Utilities.base64Encode(bytes);
+              inlineMime = blob.getContentType() || 'image/jpeg';
+            }
+          }
+        } catch (e) {}
+      }
+    }
+
+    if (inlineB64) {
+      validPhotoIds.push(pid);
+      photoManifest.push({
+        photoId: pid,
+        role: p.role || '其他',
+        clarity: p.clarity || 'clear',
+        capturedAt: p.capturedAt || ''
+      });
+      parts.push({
+        inline_data: {
+          mime_type: inlineMime,
+          data: inlineB64
+        }
+      });
+    }
   }
+
+  var hasTextContext = Boolean(
+    mission.title || mission.brand || mission.contact || mission.phone ||
+    mission.rawText || mission.note || mission.fieldNote ||
+    mission.primaryLocation || mission.addressOrIntersection || mission.road || mission.roadName
+  );
+  if (parts.length === 0 && !hasTextContext) {
+    return { ok: false, analysisStatus: 'failed', error: '缺少任務照片與文字資訊，無法進行整包分析。' };
+  }
+
+  var photoListText = validPhotoIds.length > 0
+    ? ('全部照片（依序對應 ' + validPhotoIds.join(', ') + '）')
+    : '目前任務文字欄位（未附照片）';
 
   var prompt = [
     '你是台灣房仲外勤情報分析助手（C.C.LIN.外勤隨手拍募集系統）。',
-    '目前是【第二階段：結束任務後整包情報分析】，請綜合以下任務資料與全部照片（依序對應 ' + validPhotoIds.join(', ') + '）進行彙整。',
+    '目前是【AI 初級任務組辨識】，請綜合以下任務組全部資訊與' + photoListText + '進行彙整判斷（不留歷史紀錄，僅輸出最新一次綜合判斷）。',
     '【嚴格規則】',
     '1. 必須區分「現場事實（facts）」與「初步線索／推論（leads）」：',
     '   - facts：只寫照片或欄位中明確看得到的事實，sourceType 固定為 "observed"。',
     '   - leads：屬於房仲開發角度的推測或機會線索，sourceType 固定為 "inferred"，不可寫成已確定事實（例如：有施工圍籬不等於該棟一定有都更）。',
     '2. photoIds 只能引用本次實際提供的照片 ID：[' + validPhotoIds.join(', ') + ']，絕不可編造不存在的 ID。',
     '3. toVerify：列出回辦公室／CRM 最需要查證的事項。',
-    '4. discovery：用 1～2 句簡明說明「這幾張照片／這個任務帶來了什麼發現」。',
+    '4. discovery：用 1～2 句簡明說明「這組任務資料帶來了什麼發現」。',
     '5. suggestedActions：列出 CRM 可執行的後續查證方向（如查實價登錄、地籍圖資、建物屋齡）。',
-    '【任務已填欄位】',
+    '【任務組目前全部欄位】',
     JSON.stringify({
       title: mission.title || '',
       type: mission.type || mission.sourceType || '',
       primaryLocation: mission.primaryLocation || mission.addressOrIntersection || mission.road || '',
+      road: mission.road || mission.roadName || '',
+      addressOrIntersection: mission.addressOrIntersection || mission.locationClue || '',
+      geocodedAddress: mission.geocodedAddress || '',
       locationSource: mission.locationSource || '',
       brand: mission.brand || '',
       contact: mission.contact || '',
       phone: mission.phone || '',
       rawText: mission.rawText || '',
       note: mission.note || mission.fieldNote || '',
+      sceneSignals: Array.isArray(mission.sceneSignals) ? mission.sceneSignals : [],
       photos: photoManifest
     })
   ].join('\n');
